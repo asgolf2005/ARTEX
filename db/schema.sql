@@ -558,6 +558,11 @@ CREATE TABLE IF NOT EXISTS tasks (
     company_id     BIGINT REFERENCES companies(id) ON DELETE SET NULL,
     parent_ref     TEXT,
     timeout_seconds INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL DEFAULT 'pre-provenance',
+    authorisation_basis TEXT NOT NULL DEFAULT 'pre-provenance',
+    authorisation_note TEXT,
+    revive_count INTEGER NOT NULL DEFAULT 0,
+    run_epoch_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     plan_heartbeat_seconds INTEGER NOT NULL DEFAULT 300,
     plan_quiet_mode BOOLEAN NOT NULL DEFAULT true,
     coverage_enabled BOOLEAN NOT NULL DEFAULT true,
@@ -576,6 +581,17 @@ DROP TRIGGER IF EXISTS trg_tasks_upd ON tasks;
 CREATE TRIGGER trg_tasks_upd BEFORE UPDATE ON tasks
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 -- planner heartbeat trigger interval (seconds); backfills old databases. Default 300s (5min). See docs/planner-trigger-impl-plan.md
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS created_by TEXT NOT NULL DEFAULT 'pre-provenance';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS authorisation_basis TEXT NOT NULL DEFAULT 'pre-provenance';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS authorisation_note TEXT;
+UPDATE tasks SET created_by='pre-provenance' WHERE created_by IS NULL OR created_by='';
+UPDATE tasks SET authorisation_basis='pre-provenance' WHERE authorisation_basis IS NULL OR authorisation_basis='';
+ALTER TABLE tasks DROP CONSTRAINT IF EXISTS tasks_authorisation_basis_check;
+ALTER TABLE tasks ADD CONSTRAINT tasks_authorisation_basis_check CHECK (authorisation_basis IN ('internal-lab','owner-request','client-sow','ctf','pre-provenance'));
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS revive_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS run_epoch_at TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE tasks DROP CONSTRAINT IF EXISTS tasks_status_check;
+ALTER TABLE tasks ADD CONSTRAINT tasks_status_check CHECK (status IN ('created','running','paused','done','failed','timeout','budget_exhausted'));
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS plan_heartbeat_seconds INTEGER NOT NULL DEFAULT 300;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS plan_quiet_mode BOOLEAN NOT NULL DEFAULT true;
 -- Approval gate for asset targets, opt-in per task; backfills old databases. false (default) = no gate, behaviour unchanged.

@@ -1933,6 +1933,9 @@ type createTaskReq struct {
 	SourceTaskIDs        []string `json:"source_task_ids,omitempty"` // direct, read-only inherited source tasks
 	CompanyIDs           []int64  `json:"company_ids,omitempty"`     // links the company scope and snapshots its current assets; does not copy assets or force intent generation
 	TimeoutSeconds       int      `json:"timeout_seconds"`
+	CreatedBy            string   `json:"created_by"`
+	AuthorisationBasis   string   `json:"authorisation_basis"`
+	AuthorisationNote    string   `json:"authorisation_note"`
 	LLMRotate            *bool    `json:"llm_rotate"`                  // distribute worker intents across the ordered profiles
 	PlanHeartbeatSeconds int      `json:"plan_heartbeat_seconds"`      // planner heartbeat interval (seconds); 0/omitted = default 600 (10min); floor = default = 600, lower values are raised to 600
 	PlanQuietMode        *bool    `json:"plan_quiet_mode,omitempty"`   // planner quiet-mode switch (#86); omitted = default on; false = edge rounds always plan
@@ -1977,6 +1980,19 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	switch req.AuthorisationBasis {
+	case "internal-lab", "owner-request", "client-sow", "ctf":
+	case "":
+		writeErr(w, 400, "authorisation_basis is required (internal-lab|owner-request|client-sow|ctf)")
+		return
+	default:
+		writeErr(w, 400, "authorisation_basis must be internal-lab|owner-request|client-sow|ctf")
+		return
+	}
+	if (req.AuthorisationBasis == "owner-request" || req.AuthorisationBasis == "client-sow") && strings.TrimSpace(req.AuthorisationNote) == "" {
+		writeErr(w, 400, "authorisation_note is required for owner-request and client-sow")
+		return
+	}
 	if req.TimeoutSeconds < 0 {
 		req.TimeoutSeconds = 0
 	}
@@ -2018,6 +2034,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		Name: strings.TrimSpace(req.Name), CategoryID: req.CategoryID,
 		SourceTaskIDs: sourceIDs, CompanyIDs: req.CompanyIDs, LLMProfileIDs: req.LLMProfileIDs,
 		TimeoutSeconds: req.TimeoutSeconds, PlanHeartbeatSeconds: req.PlanHeartbeatSeconds, PlanQuietMode: req.PlanQuietMode,
+		CreatedBy: "api-token", AuthorisationBasis: req.AuthorisationBasis, AuthorisationNote: req.AuthorisationNote,
 		CoverageEnabled:     req.CoverageEnabled,
 		TaskMode:            req.TaskMode,
 		CoverageProfile:     req.CoverageProfile,
@@ -4938,6 +4955,7 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 	}
 	md := report.Markdown(report.Input{
 		Title: t.Description, Goal: t.Goal, GeneratedAt: time.Now(),
+		CreatedBy: t.CreatedBy, AuthorisationBasis: t.AuthorisationBasis, AuthorisationNote: t.AuthorisationNote,
 		AssetCounts: counts, Findings: findings, Coverage: ledger,
 		Quality: quality,
 	})

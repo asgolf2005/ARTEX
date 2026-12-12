@@ -235,7 +235,7 @@ func TestCreateTaskAcceptsTargetGate(t *testing.T) {
 		{`,"target_gate":false`, false},
 		{``, false},
 	} {
-		code, body := g.do(t, "POST", "/api/tasks", `{"description":"gate create","goal":"`+gateTestGoal+`"`+tc.field+`}`)
+		code, body := g.do(t, "POST", "/api/tasks", `{"description":"gate create","authorisation_basis":"internal-lab","goal":"`+gateTestGoal+`"`+tc.field+`}`)
 		id, _ := body["id"].(string)
 		if code != 201 || id == "" {
 			t.Fatalf("create %q: %d %v", tc.field, code, body)
@@ -346,7 +346,7 @@ func TestSpawnedTaskInheritsGateFromCaller(t *testing.T) {
 		{"no scope, parent_ref names a gated task", context.Background(), gated.ID, false, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			args := map[string]any{"description": "spawned child", "goal": gateTestGoal}
+			args := map[string]any{"description": "spawned child", "authorisation_basis": "internal-lab", "goal": gateTestGoal}
 			if tc.parentRef != "" {
 				args["parent_ref"] = tc.parentRef
 			}
@@ -413,7 +413,7 @@ func TestSpawnTaskSeesCallerScopeThroughHarness(t *testing.T) {
 	for _, gate := range []bool{true, false} {
 		t.Run(fmt.Sprintf("conversation gate %v", gate), func(t *testing.T) {
 			desc := fmt.Sprintf("harness child %v %d", gate, time.Now().UnixNano())
-			in, _ := json.Marshal(map[string]any{"description": desc, "goal": gateTestGoal})
+			in, _ := json.Marshal(map[string]any{"description": desc, "authorisation_basis": "internal-lab", "goal": gateTestGoal})
 			conv, err := g.m.pg.CreateConversationGated("auto", "spawn through the harness", nil, gate)
 			if err != nil {
 				t.Fatal(err)

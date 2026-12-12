@@ -26,7 +26,7 @@ func TestCreateTaskAcceptsTurbo(t *testing.T) {
 		{`,"turbo":false`, false},
 		{``, true},
 	} {
-		code, body := g.do(t, "POST", "/api/tasks", `{"description":"turbo create","goal":"`+gateTestGoal+`"`+tc.field+`}`)
+		code, body := g.do(t, "POST", "/api/tasks", `{"description":"turbo create","authorisation_basis":"internal-lab","goal":"`+gateTestGoal+`"`+tc.field+`}`)
 		id, _ := body["id"].(string)
 		if code != 201 || id == "" {
 			t.Fatalf("create %q: %d %v", tc.field, code, body)

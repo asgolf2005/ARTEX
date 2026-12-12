@@ -14,12 +14,15 @@ import (
 
 // Input bundles what the report needs.
 type Input struct {
-	Title       string
-	Goal        string
-	GeneratedAt time.Time
-	AssetCounts map[string]int
-	Findings    []*db.Node
-	Coverage    *db.CoverageLedger // nil when the task's coverage feature is off
+	Title              string
+	Goal               string
+	GeneratedAt        time.Time
+	CreatedBy          string
+	AuthorisationBasis string
+	AuthorisationNote  string
+	AssetCounts        map[string]int
+	Findings           []*db.Node
+	Coverage           *db.CoverageLedger // nil when the task's coverage feature is off
 
 	// Quality carries the standalone findings-row data (poe level, verification
 	// state, the two attestations, both evidence versions and the reporter-written
@@ -79,6 +82,11 @@ func severityRank(s string) int {
 func Markdown(in Input) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Penetration Test Report — %s\n\n", nz(in.Title, "Unnamed task"))
+	fmt.Fprintf(&b, "Created by: %s\nAuthorisation: %s\n", nz(in.CreatedBy, "unknown"), nz(in.AuthorisationBasis, "unknown"))
+	if in.AuthorisationNote != "" {
+		fmt.Fprintf(&b, "Authorisation note: %s\n", in.AuthorisationNote)
+	}
+	b.WriteString("\n")
 	fmt.Fprintf(&b, "- **Task goal**: %s\n", nz(in.Goal, "(unspecified)"))
 	fmt.Fprintf(&b, "- **Generated at**: %s\n\n", in.GeneratedAt.Format("2006-01-02 15:04:05"))
 

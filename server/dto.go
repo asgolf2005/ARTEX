@@ -41,20 +41,23 @@ type TaskDTO struct {
 	PinnedAt            string             `json:"pinned_at,omitempty"`
 	Description         string             `json:"description"`
 	Goal                string             `json:"goal"`
+	CreatedBy           string             `json:"created_by"`
+	AuthorisationBasis  string             `json:"authorisation_basis"`
+	AuthorisationNote   string             `json:"authorisation_note,omitempty"`
 	Status              string             `json:"status"` // created | running | paused | done | failed
 	CreatedAt           string             `json:"created_at"`
-	CreatedUnix         int64              `json:"created_unix"`       // created_at as unix seconds (for run-duration calc)
-	CompletedAt         string             `json:"completed_at"`       // RFC3339 finish time (done/failed); "" if unfinished
-	CompletedUnix       int64              `json:"completed_unix"`     // completed_at as unix seconds (0 if unfinished)
-	LastActivity        int64              `json:"last_activity_unix"` // unix seconds of the last activity (0 if none)
+	CreatedUnix         int64              `json:"created_unix"`
+	CompletedAt         string             `json:"completed_at"`
+	CompletedUnix       int64              `json:"completed_unix"`
+	LastActivity        int64              `json:"last_activity_unix"`
 	Paused              bool               `json:"paused"`
 	Queued              bool               `json:"queued"`
-	Tokens              TokenTotalDTO      `json:"tokens"` // whole-task token consumption
+	Tokens              TokenTotalDTO      `json:"tokens"`
 	GoalsTotal          int                `json:"goals_total"`
 	GoalsMet            int                `json:"goals_met"`
-	InFlight            int                `json:"in_flight"`                // number of running Workers (intents with state=running)
-	Findings            FindingSeverityDTO `json:"findings"`                 // findings registered for this task (findings table, bucketed by severity)
-	LLMProfileID        *int64             `json:"llm_profile_id,omitempty"` // LLM profile used for this task; nil = default
+	InFlight            int                `json:"in_flight"`
+	Findings            FindingSeverityDTO `json:"findings"`
+	LLMProfileID        *int64             `json:"llm_profile_id,omitempty"`
 	LLMProfileIDs       []int64            `json:"llm_profile_ids"`
 	ActiveLLMProfileID  *int64             `json:"active_llm_profile_id,omitempty"`
 	LLMRotate           bool               `json:"llm_rotate"`
@@ -63,15 +66,14 @@ type TaskDTO struct {
 	SourceTaskIDs       []string           `json:"source_task_ids"`
 	ArchiveBlockedBy    string             `json:"archive_blocked_by_task_id,omitempty"`
 	CompanyIDs          []int64            `json:"company_ids"`
-	CoverageEnabled     bool               `json:"coverage_enabled"` // asset coverage feature switch (fixed at creation)
+	CoverageEnabled     bool               `json:"coverage_enabled"`
 	TaskMode            string             `json:"task_mode"`
 	CoverageProfile     string             `json:"coverage_profile,omitempty"`
 	CoverageRiskClasses []string           `json:"coverage_risk_classes,omitempty"`
-	PlanQuietMode       bool               `json:"plan_quiet_mode"` // planner quiet-mode switch (#86), editable mid-run
-	TargetGate          bool               `json:"target_gate"`     // approval gate for asset targets, opt-in, editable mid-run
-	Turbo               bool               `json:"turbo"`           // Turbo mode: approval requests of the task are accepted automatically; off by default, editable mid-run
-	// Planner recovery state; task detail only, absent without a planner_progress row.
-	Planning *PlanningDTO `json:"planning,omitempty"`
+	PlanQuietMode       bool               `json:"plan_quiet_mode"`
+	TargetGate          bool               `json:"target_gate"`
+	Turbo               bool               `json:"turbo"`
+	Planning            *PlanningDTO       `json:"planning,omitempty"`
 }
 
 // PlanningDTO is a task's planner_progress row: state, why, the consecutive
@@ -159,6 +161,9 @@ func taskDTO(t *Task, status string) TaskDTO {
 		PinnedAt:            completedRFC(lifecycle.PinnedAt),
 		Description:         t.Description,
 		Goal:                t.Goal,
+		CreatedBy:           t.CreatedBy,
+		AuthorisationBasis:  t.AuthorisationBasis,
+		AuthorisationNote:   t.AuthorisationNote,
 		Status:              status,
 		CreatedAt:           rfc3339(time.Unix(t.CreatedAt, 0)),
 		CreatedUnix:         t.CreatedAt,
