@@ -1,0 +1,49 @@
+.DEFAULT_GOAL := check
+
+MODULE := $(shell go list -m)
+
+.PHONY: handoff-packages check-handoff-packages check-handoff-base check-dsn check-tests check bootstrap
+
+handoff-packages:
+	@go list ./... | sed 's#^$(MODULE)/##' | sort | while IFS= read -r p; do \
+		case "$$p" in \
+			data/*) printf '%s  # perms: runtime dirs and 0600 blobs\n' "$$p" ;; \
+			*) printf '%s\n' "$$p" ;; \
+		esac; \
+	done
+
+check-handoff-packages:
+	@blk=$$(mktemp); live=$$(mktemp); \
+	sed -n '/<!-- packages:begin -->/,/<!-- packages:end -->/p' HANDOFF.md | sed '1d;$$d' | sed 's/[[:space:]]*#.*//' | sort > $$blk; \
+	go list ./... | sed 's#^$(MODULE)/##' | sort > $$live; \
+	if ! diff -u $$blk $$live; then rm -f $$blk $$live; echo "HANDOFF package block is stale; run make handoff-packages"; exit 1; fi; \
+	rm -f $$blk $$live
+
+check-dsn:
+	@if [ -z "$${ARTEX_PG_DSN:-}" ]; then \
+	  echo "ARTEX_PG_DSN is unset; export the derived DSN before make check"; exit 1; \
+	fi; \
+	ARTEX_PG_DSN="$$ARTEX_PG_DSN" go test ./agent/ ./db/ ./server/ -run TestPGDSNRequired -count=1
+
+check-tests: check-dsn
+	@start=$$(date +%s); \
+	 ARTEX_PG_DSN="$$ARTEX_PG_DSN" go test ./db/ -count=1; rc=$$?; \
+	 end=$$(date +%s); elapsed=$$((end-start)); echo "db elapsed=$${elapsed}s"; \
+	 if [ $$rc -ne 0 ]; then exit $$rc; fi; \
+	 if [ $$elapsed -lt 60 ]; then echo "db suite finished in $${elapsed}s (<60s): a skip or cache hit cannot pass"; exit 1; fi; \
+	 ARTEX_PG_DSN="$$ARTEX_PG_DSN" go test ./agent/ ./server/ -count=1
+
+check-handoff-base:
+	@test -f HANDOFF.md || { echo "HANDOFF.md missing"; exit 1; }
+	@n=$$(sed -n '/^# Resume/,/^# 1\./p' HANDOFF.md | grep -oE '[0-9a-f]{7,40}' | grep -E '[a-f]' | wc -l); \
+	 test "$$n" -eq 1 || { echo "resume block has $$n sha tokens; only the work base may be hardcoded"; exit 1; }
+	@base=$$(sed -n 's/.*Work base \([0-9a-f]\{7,40\}\).*/\1/p' HANDOFF.md | head -1); \
+	 test -n "$$base" || { echo "no work base stated"; exit 1; }; \
+	 git merge-base --is-ancestor "$$base" HEAD || \
+	   { echo "work base $$base is not an ancestor of HEAD"; exit 1; }; \
+	 echo "base ok"
+
+check: check-handoff-packages check-handoff-base check-dsn check-tests
+
+bootstrap:
+	sudo chown -R $$USER data && chmod -R u+rwX data
