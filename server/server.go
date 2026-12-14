@@ -1395,6 +1395,7 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 // DTO zeroed, which is why callers log the query error instead of assuming it.
 func (s *Server) applyTaskMetrics(dto *TaskDTO, t *Task, metric db.TaskListMetrics) {
 	dto.Tokens = tokenTotalDTO(metric.Tokens)
+	dto.SpendUSD = metric.SpendUSD
 	// prefer the live in-memory heartbeat (fresher) and fall back to the
 	// persisted max activity time (survives restarts) for run-duration display.
 	dto.LastActivity = metric.LastActivity

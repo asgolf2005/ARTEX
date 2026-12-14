@@ -25,6 +25,11 @@ type LLMUsage struct {
 	CacheRead     int    `json:"cache_read"`
 	CacheWrite    int    `json:"cache_write"`
 	Status        string `json:"status"` // ok | error
+	// Snapshot of the profile's price at write time (per 1M tokens). NULL on
+	// rows written before migration 0039 or for env-only profiles: the roll-up
+	// then falls back to the profile's live price.
+	PriceInputPerM  *float64 `json:"price_input_per_m,omitempty"`
+	PriceOutputPerM *float64 `json:"price_output_per_m,omitempty"`
 }
 
 // EnsureLLMUsageTable creates the llm_usage metering table if it does not exist,
@@ -52,6 +57,23 @@ WHERE task_id=$1 AND worker IN ('planner', 'worker', 'judge', 'compactor')`, tas
 	return tokens, turns, err
 }
 
+// TaskSpendUSD is a task's LLM spend in USD, from the per-row price snapshot
+// (NULL snapshots fall back to the profile's live price). NULL-safe: a task with
+// no rows, or only unpriced rows, returns 0.
+func (d *DB) TaskSpendUSD(taskID string) (float64, error) {
+	if d == nil || taskID == "" {
+		return 0, nil
+	}
+	var usd float64
+	err := d.QueryRow(`
+SELECT COALESCE(SUM(u.input_tokens * COALESCE(u.price_input_per_m, p.price_input_per_m, 0)),0)/1e6
+     + COALESCE(SUM(u.output_tokens * COALESCE(u.price_output_per_m, p.price_output_per_m, 0)),0)/1e6
+FROM llm_usage u
+LEFT JOIN llm_profiles p ON p.name = u.profile_name
+WHERE u.task_id=$1`, taskID).Scan(&usd)
+	return usd, err
+}
+
 // InsertLLMUsage appends one metering row. Best-effort: callers log and continue on
 // error (a lost metering row must never break the LLM call).
 func (d *DB) InsertLLMUsage(u *LLMUsage) error {
@@ -59,11 +81,24 @@ func (d *DB) InsertLLMUsage(u *LLMUsage) error {
 	if u.ExplorationID > 0 {
 		expID = u.ExplorationID
 	}
+	// Snapshot the price now; a later price edit must not move this row's cost.
+	if u.ProfileName != "" && (u.PriceInputPerM == nil || u.PriceOutputPerM == nil) {
+		var in, out sql.NullFloat64
+		if err := d.QueryRow(`SELECT price_input_per_m, price_output_per_m FROM llm_profiles WHERE name=$1`, u.ProfileName).Scan(&in, &out); err == nil {
+			if in.Valid {
+				u.PriceInputPerM = &in.Float64
+			}
+			if out.Valid {
+				u.PriceOutputPerM = &out.Float64
+			}
+		}
+	}
 	_, err := d.Exec(`
-INSERT INTO llm_usage(task_id, exploration_id, worker, model, profile_name, latency_ms, input_tokens, output_tokens, cache_read, cache_write, status)
-VALUES (NULLIF($1,''),$2,NULLIF($3,''),NULLIF($4,''),NULLIF($5,''),$6,$7,$8,$9,$10,$11)`,
+INSERT INTO llm_usage(task_id, exploration_id, worker, model, profile_name, latency_ms, input_tokens, output_tokens, cache_read, cache_write, status, price_input_per_m, price_output_per_m)
+VALUES (NULLIF($1,''),$2,NULLIF($3,''),NULLIF($4,''),NULLIF($5,''),$6,$7,$8,$9,$10,$11,$12,$13)`,
 		u.TaskID, expID, u.Worker, u.Model, u.ProfileName,
-		u.LatencyMs, u.InputTokens, u.OutputTokens, u.CacheRead, u.CacheWrite, u.Status)
+		u.LatencyMs, u.InputTokens, u.OutputTokens, u.CacheRead, u.CacheWrite, u.Status,
+		u.PriceInputPerM, u.PriceOutputPerM)
 	return err
 }
 
@@ -124,6 +159,12 @@ const freshInputSumSQL = `SUM(GREATEST(input_tokens::bigint - cache_read - cache
 type profileUsageBucket struct {
 	ProfileUsage
 	FreshInputTokens *int `json:"fresh_input_tokens,omitempty"`
+	// Priced is true when any row of the bucket carried a price (snapshot or
+	// live), so an unpriced bucket keeps a nil CostEur.
+	Priced bool
+	// Cost is the summed cost in EUR, computed from the row's price snapshot
+	// (falling back to the live profile price only when the snapshot is NULL).
+	Cost float64
 }
 
 func (p profileUsageBucket) freshInput() int {
@@ -141,16 +182,25 @@ func (d *DB) UsageByProfile() ([]ProfileUsage, error) {
 	live, err := queryList(d, func(rows *sql.Rows) (profileUsageBucket, error) {
 		var p profileUsageBucket
 		err := rows.Scan(&p.ProfileName, &p.Calls, &p.Tasks, &p.InputTokens, &p.OutputTokens,
-			&p.CacheReadTokens, &p.CacheWriteTokens, &p.FreshInputTokens)
+			&p.CacheReadTokens, &p.CacheWriteTokens, &p.FreshInputTokens, &p.Cost, &p.Priced)
 		return p, err
 	}, `
-SELECT COALESCE(profile_name,'') AS profile_name, COUNT(*) AS calls,
-       COUNT(DISTINCT task_id) AS tasks,
-       COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),
-       COALESCE(SUM(cache_read),0), COALESCE(SUM(cache_write),0), `+freshInputSumSQL+`
-FROM llm_usage
-GROUP BY profile_name
-ORDER BY SUM(input_tokens) + SUM(output_tokens) DESC`)
+SELECT COALESCE(u.profile_name,'') AS profile_name, COUNT(*) AS calls,
+       COUNT(DISTINCT u.task_id) AS tasks,
+       COALESCE(SUM(u.input_tokens),0), COALESCE(SUM(u.output_tokens),0),
+       COALESCE(SUM(u.cache_read),0), COALESCE(SUM(u.cache_write),0), `+freshInputSumSQL+`,
+       COALESCE(SUM(GREATEST(u.input_tokens::bigint - u.cache_read - u.cache_write, 0) * COALESCE(u.price_input_per_m, p.price_input_per_m, 0)),0)/1e6
+         + COALESCE(SUM(u.output_tokens * COALESCE(u.price_output_per_m, p.price_output_per_m, 0)),0)/1e6
+         + COALESCE(SUM(u.cache_read * COALESCE(p.price_cache_read_per_m, 0)),0)/1e6
+         + COALESCE(SUM(u.cache_write * COALESCE(p.price_cache_write_per_m, 0)),0)/1e6 AS cost,
+       bool_or(COALESCE(u.price_input_per_m, p.price_input_per_m) IS NOT NULL
+               OR COALESCE(u.price_output_per_m, p.price_output_per_m) IS NOT NULL
+               OR COALESCE(p.price_cache_read_per_m, 0) <> 0
+               OR COALESCE(p.price_cache_write_per_m, 0) <> 0) AS priced
+FROM llm_usage u
+LEFT JOIN llm_profiles p ON p.name = u.profile_name
+GROUP BY u.profile_name
+ORDER BY SUM(u.input_tokens) + SUM(u.output_tokens) DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -174,6 +224,8 @@ ORDER BY SUM(input_tokens) + SUM(output_tokens) DESC`)
 			current.OutputTokens += cold.OutputTokens
 			current.CacheReadTokens += cold.CacheReadTokens
 			current.CacheWriteTokens += cold.CacheWriteTokens
+			current.Cost += cold.Cost
+			current.Priced = current.Priced || cold.Priced
 			byName[cold.ProfileName] = current
 		}
 	}
@@ -340,37 +392,11 @@ func ParseExpID(s string) int64 {
 // matching profile wins, and duplicate names are a configuration error the
 // operator sees as a weird number, not a crash.
 func applyCostEur(d *DB, out []profileUsageBucket) error {
-	rows, err := d.Query(`SELECT name, COALESCE(price_input_per_m,0), COALESCE(price_output_per_m,0), COALESCE(price_cache_read_per_m,0), COALESCE(price_cache_write_per_m,0) FROM llm_profiles`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	type prices struct{ in, outp, cr, cw float64 }
-	byName := map[string]prices{}
-	seen := map[string]bool{}
-	for rows.Next() {
-		var n string
-		var pr prices
-		if err := rows.Scan(&n, &pr.in, &pr.outp, &pr.cr, &pr.cw); err != nil {
-			return err
-		}
-		if !seen[n] {
-			byName[n] = pr
-			seen[n] = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
 	for i := range out {
-		pr, ok := byName[out[i].ProfileName]
-		if !ok || (pr.in == 0 && pr.outp == 0 && pr.cr == 0 && pr.cw == 0) {
+		if !out[i].Priced {
 			continue
 		}
-		fresh := out[i].freshInput()
-		cost := float64(fresh)/1e6*pr.in + float64(out[i].OutputTokens)/1e6*pr.outp +
-			float64(out[i].CacheReadTokens)/1e6*pr.cr + float64(out[i].CacheWriteTokens)/1e6*pr.cw
-		c := cost
+		c := out[i].Cost
 		out[i].CostEur = &c
 	}
 	return nil

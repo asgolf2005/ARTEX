@@ -1603,6 +1603,7 @@ type FindingSeverityCounts struct{ Critical, High, Medium, Low int }
 // TaskListMetrics contains the aggregates rendered in task lists.
 type TaskListMetrics struct {
 	Tokens         TokenUsage
+	SpendUSD       float64
 	LastActivity   int64
 	Goals          GoalCounts
 	RunningIntents int                   // number of rows with kind='intent' and state='running', i.e. the number of running Workers
@@ -1621,6 +1622,7 @@ const taskListMetricsQuery = `
 		       COALESCE(token_metrics.output_tokens,0),
 		       COALESCE(token_metrics.cache_read_tokens,0),
 		       COALESCE(token_metrics.cache_write_tokens,0),
+		       COALESCE(spend_metrics.usd,0),
 		       COALESCE(latest_activity.created_at,0),
 		       COALESCE(goal_metrics.total,0),
 		       COALESCE(goal_metrics.met,0),
@@ -1638,6 +1640,13 @@ const taskListMetricsQuery = `
 			FROM activity
 			WHERE exploration_id=task.exploration_id AND kind='result'
 		) token_metrics ON true
+		LEFT JOIN LATERAL (
+			SELECT COALESCE(SUM(u.input_tokens * COALESCE(u.price_input_per_m, p.price_input_per_m, 0)),0)/1e6
+			     + COALESCE(SUM(u.output_tokens * COALESCE(u.price_output_per_m, p.price_output_per_m, 0)),0)/1e6 AS usd
+			FROM llm_usage u
+			LEFT JOIN llm_profiles p ON p.name = u.profile_name
+			WHERE u.task_id = task.id::text
+		) spend_metrics ON true
 		LEFT JOIN LATERAL (
 			SELECT EXTRACT(EPOCH FROM activity.created_at)::bigint AS created_at
 			FROM activity
@@ -1676,6 +1685,7 @@ func scanTaskListMetrics(row interface{ Scan(...any) error }) (int64, TaskListMe
 		&metrics.Tokens.OutputTokens,
 		&metrics.Tokens.CacheReadTokens,
 		&metrics.Tokens.CacheWriteTokens,
+		&metrics.SpendUSD,
 		&metrics.LastActivity,
 		&metrics.Goals.Total,
 		&metrics.Goals.Met,

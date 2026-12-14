@@ -53,6 +53,7 @@ type TaskDTO struct {
 	Paused              bool               `json:"paused"`
 	Queued              bool               `json:"queued"`
 	Tokens              TokenTotalDTO      `json:"tokens"`
+	SpendUSD            float64            `json:"spend_usd"`
 	GoalsTotal          int                `json:"goals_total"`
 	GoalsMet            int                `json:"goals_met"`
 	InFlight            int                `json:"in_flight"`
