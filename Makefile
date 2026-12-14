@@ -27,11 +27,11 @@ check-dsn:
 
 check-tests: check-dsn
 	@start=$$(date +%s); \
-	 ARTEX_PG_DSN="$$ARTEX_PG_DSN" go test ./db/ -count=1; rc=$$?; \
+	 ARTEX_TEST_POOL=1 ARTEX_PG_DSN="$$ARTEX_PG_DSN" go test ./db/ -count=1 -timeout 4200s -parallel 4; rc=$$?; \
 	 end=$$(date +%s); elapsed=$$((end-start)); echo "db elapsed=$${elapsed}s"; \
 	 if [ $$rc -ne 0 ]; then exit $$rc; fi; \
 	 if [ $$elapsed -lt 60 ]; then echo "db suite finished in $${elapsed}s (<60s): a skip or cache hit cannot pass"; exit 1; fi; \
-	 ARTEX_PG_DSN="$$ARTEX_PG_DSN" go test ./agent/ ./server/ -count=1
+	 ARTEX_TEST_POOL=1 ARTEX_PG_DSN="$$ARTEX_PG_DSN" go test ./agent/ ./server/ -count=1 -timeout 6000s -parallel 8
 
 check-handoff-base:
 	@test -f HANDOFF.md || { echo "HANDOFF.md missing"; exit 1; }

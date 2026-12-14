@@ -210,6 +210,11 @@ func openWithMigrations(dsn string, migrations fs.FS) (*DB, error) {
 	sqlDB.SetMaxIdleConns(maxOpenConns)
 	sqlDB.SetConnMaxLifetime(30 * time.Minute)
 	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
+	if os.Getenv("ARTEX_TEST_POOL") != "" {
+		sqlDB.SetMaxOpenConns(4)
+		sqlDB.SetMaxIdleConns(2)
+		sqlDB.SetConnMaxLifetime(time.Minute)
+	}
 	if err := sqlDB.Ping(); err != nil {
 		sqlDB.Close()
 		return nil, fmt.Errorf("ping postgres (%s): %w", config.Redact(dsn), err)
@@ -430,7 +435,8 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 // declares `mcps: ScopeSentry`, which only takes effect once it's made visible and
 // that MCP is enabled/configured.
 var builtinSkillVisibility = map[string][]string{
-	"api-recon": {"pentest", "worker"},
+	"api-recon":            {"pentest", "worker"},
+	"saml-converged-login": {"worker"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default

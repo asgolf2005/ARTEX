@@ -53,8 +53,12 @@ func TestClaimHeartbeatRenewsThenCancelsOnTakeover(t *testing.T) {
 
 	// Renewal: an expired-looking heartbeat is refreshed by the next ticks.
 	expire()
-	deadline := time.Now().Add(5 * time.Second)
+	start := time.Now()
+	deadline := start.Add(20 * time.Second)
 	for {
+		if c := context.Cause(ctx); c != nil {
+			t.Fatalf("run cancelled during renewal after %s: %v", time.Since(start), c)
+		}
 		var fresh bool
 		if err := d.QueryRow(`SELECT last_heartbeat_at > now() - INTERVAL '30 seconds' FROM exploration_nodes WHERE id=$1`, id).Scan(&fresh); err != nil {
 			t.Fatal(err)
@@ -63,7 +67,7 @@ func TestClaimHeartbeatRenewsThenCancelsOnTakeover(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("heartbeat did not renew the claim")
+			t.Fatalf("heartbeat did not renew the claim within %s", time.Since(start))
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

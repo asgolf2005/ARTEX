@@ -31,8 +31,14 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("TMPDIR", tmp)
 	// run removes the temp directory on every exit path: os.Exit runs no defer.
-	run := func() int {
+	// cleanup, when non-nil, runs before the temp directory is removed — it is
+	// where the advisory lock is released and its connection closed, because
+	// os.Exit runs no defers.
+	run := func(cleanup func()) int {
 		code := m.Run()
+		if cleanup != nil {
+			cleanup()
+		}
 		os.RemoveAll(tmp)
 		return code
 	}
@@ -48,18 +54,20 @@ func TestMain(m *testing.M) {
 	}
 	dsn, _, err := db.DSN()
 	if err != nil {
-		os.Exit(run())
+		os.Exit(run(nil))
 	}
 	conn, err := sql.Open("pgx", dsn)
 	if err != nil || conn.Ping() != nil {
-		os.Exit(run())
+		os.Exit(run(nil))
 	}
-	defer conn.Close()
 	if _, err := conn.Exec(`SELECT pg_advisory_lock(7337741002)`); err != nil {
-		os.Exit(run())
+		conn.Close()
+		os.Exit(run(nil))
 	}
-	defer conn.Exec(`SELECT pg_advisory_unlock(7337741002)`) //nolint:errcheck
-	os.Exit(run())
+	os.Exit(run(func() {
+		conn.Exec(`SELECT pg_advisory_unlock(7337741002)`) //nolint:errcheck
+		conn.Close()
+	}))
 }
 
 // skipWithoutDSN skips the test when neither ARTEX_PG_DSN nor a config file
