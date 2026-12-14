@@ -819,7 +819,6 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		MaxTokens:     w.maxTokens(),                          // 0 = send no cap; the server default decides
 
 		// On by default; ARTEX_UNTRUSTED_BOUNDARY=0 opts out: nonce-frame tool output as untrusted data.
-		UntrustedOutputBoundary: untrustedBoundaryEnabled(),
 	}
 	if hooks != nil { // typed-nil guard: only set when concrete (avoids harness panic)
 		opts.Hooks = hooks

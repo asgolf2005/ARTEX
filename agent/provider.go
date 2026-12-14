@@ -490,7 +490,11 @@ func (c Config) NewProvider() (llm.Provider, error) {
 		lc.RateLimit = &llm.RateLimit{PerSecond: c.RatePerSecond, PerMinute: c.RatePerMinute}
 	}
 	if c.Options == (llmpolicy.Options{}) {
-		return llm.NewProvider(lc)
+		inner, err := llm.NewProvider(lc)
+		if err != nil {
+			return nil, err
+		}
+		return &untrustedFenceProvider{inner: inner}, nil
 	}
 	_, err = attachAffinity(client, &lc, c)
 	if err != nil {
@@ -500,7 +504,7 @@ func (c Config) NewProvider() (llm.Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &affinityProvider{inner: inner}, nil
+	return &untrustedFenceProvider{inner: &affinityProvider{inner: inner}}, nil
 }
 
 // IsQuotaExhaustedMessage deliberately recognizes only explicit balance,

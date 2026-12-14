@@ -174,6 +174,10 @@ func DecorateTool(t actool.CoreTool, desc string, schema map[string]any) actool.
 	if t.Name() == "record_coverage" {
 		schema = repairCoverageSchema(schema)
 	}
+	// Venice's grammar compiler rejects a legal schema key it does not know:
+	// "Invalid grammar specification: triggers". Drop it before serialization;
+	// name/description/parameters are untouched.
+	delete(schema, "triggers")
 	return &overriddenTool{CoreTool: t, desc: desc, schema: schema}
 }
 

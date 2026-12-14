@@ -41,24 +41,22 @@ func TestUntrustedBoundaryEnabledWhenUnset(t *testing.T) {
 	}
 }
 
-// Structural, not behavioural: the four agentcore.Options literals live inside
-// run methods that need a database and an LLM provider, so this only checks
-// that each source file passes the helper to the option exactly once.
-func TestUntrustedBoundaryWiredInOptionsLiterals(t *testing.T) {
-	const want = "UntrustedOutputBoundary: untrustedBoundaryEnabled(),"
-	for _, f := range []string{"worker.go", "planner.go", "chat.go", "mainagent.go"} {
-		src, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		n := 0
-		for line := range strings.SplitSeq(string(src), "\n") {
-			if strings.TrimSpace(line) == want {
-				n++
-			}
-		}
-		if n != 1 {
-			t.Errorf("%s: %d lines equal to %q, want 1", f, n, want)
-		}
+// Structural, not behavioural: the fence now wraps the provider at the single
+// dispatch point in NewProvider (both the affinity and plain branches), so both
+// wire formats get it. A second wrapper per provider would double every frame.
+func TestUntrustedBoundaryWiredAtDispatch(t *testing.T) {
+	src, err := os.ReadFile("provider.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(src), "&untrustedFenceProvider{"); n != 2 {
+		t.Errorf("provider.go wraps the fence %d times, want 2 (affinity + plain branch)", n)
+	}
+	fence, err := os.ReadFile("untrusted_fence.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(fence), "fenceCompletion(req)"); n != 2 {
+		t.Errorf("fenceCompletion called %d times in the provider, want 2 (Complete + Stream)", n)
 	}
 }
