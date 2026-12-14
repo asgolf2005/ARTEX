@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Autumn-27/artex/internal/fp"
 )
 
 // The RSI lesson library is deterministic in this phase: it turns closed-task
@@ -22,15 +24,16 @@ import (
 // Lesson is one evidence-gated lesson, scoped by company and task category
 // when those exist.
 type Lesson struct {
-	ID         int64    `json:"id"`
-	Kind       string   `json:"kind"` // positive | negative | caution
-	Cue        string   `json:"cue"`
-	Action     string   `json:"action"`
-	CategoryID int64    `json:"category_id"`
-	CompanyID  int64    `json:"company_id"`
-	Status     string   `json:"status"`
-	Support    int      `json:"support"`
-	Evidence   []string `json:"evidence"`
+	ID             int64    `json:"id"`
+	Kind           string   `json:"kind"` // positive | negative | caution
+	Cue            string   `json:"cue"`
+	Action         string   `json:"action"`
+	CategoryID     int64    `json:"category_id"`
+	CompanyID      int64    `json:"company_id"`
+	Status         string   `json:"status"`
+	Support        int      `json:"support"`
+	SourceVerified bool     `json:"source_verified"`
+	Evidence       []string `json:"evidence"`
 }
 
 const (
@@ -176,11 +179,13 @@ func extractLessonsForTaskQ(ctx context.Context, q sqlExecQuerier, taskID int64)
 		summary   string
 		severity  string
 		status    string
+		evidence  string
+		assetIDs  []int64
 		retestID  int64
 		verdict   string
 	}
 	rows, err := q.QueryContext(ctx, `
-		SELECT f.id, f.vulnclass, f.name, f.summary, f.severity, f.status,
+		SELECT f.id, f.vulnclass, f.name, f.summary, f.severity, f.status, f.evidence, f.asset_ids,
 		       COALESCE(r.id,0), COALESCE(r.verdict,'')
 		FROM findings f
 		LEFT JOIN LATERAL (
@@ -189,6 +194,7 @@ func extractLessonsForTaskQ(ctx context.Context, q sqlExecQuerier, taskID int64)
 			ORDER BY id DESC LIMIT 1
 		) r ON true
 		WHERE f.task_id=$1
+		  AND f.verification_status='verified' AND f.poe_level>=3
 		ORDER BY f.id`, taskID)
 	if err != nil {
 		return 0, err
@@ -196,9 +202,13 @@ func extractLessonsForTaskQ(ctx context.Context, q sqlExecQuerier, taskID int64)
 	var findings []findingRow
 	for rows.Next() {
 		var fr findingRow
-		if err := rows.Scan(&fr.findingID, &fr.vulnclass, &fr.name, &fr.summary, &fr.severity, &fr.status, &fr.retestID, &fr.verdict); err != nil {
+		var assets []byte
+		if err := rows.Scan(&fr.findingID, &fr.vulnclass, &fr.name, &fr.summary, &fr.severity, &fr.status, &fr.evidence, &assets, &fr.retestID, &fr.verdict); err != nil {
 			rows.Close()
 			return 0, err
+		}
+		if len(assets) > 0 {
+			_ = json.Unmarshal(assets, &fr.assetIDs)
 		}
 		findings = append(findings, fr)
 	}
@@ -210,8 +220,9 @@ func extractLessonsForTaskQ(ctx context.Context, q sqlExecQuerier, taskID int64)
 
 	touched := map[int64]bool{}
 	for _, fr := range findings {
-		findingID, vulnclass, name, summary, severity, status, retestID, verdict :=
-			fr.findingID, fr.vulnclass, fr.name, fr.summary, fr.severity, fr.status, fr.retestID, fr.verdict
+		findingID, vulnclass, name, summary, severity, status, evidence, assetIDs, retestID, verdict :=
+			fr.findingID, fr.vulnclass, fr.name, fr.summary, fr.severity, fr.status, fr.evidence, fr.assetIDs, fr.retestID, fr.verdict
+		fingerprint := fp.Fingerprint(vulnclass, assetIDs, strings.Join([]string{name, summary, evidence}, "\n"))
 		cue := lessonText(vulnclass, lessonCueMax)
 		if cue == "" {
 			cue = lessonText(name, lessonCueMax)
@@ -233,17 +244,30 @@ func extractLessonsForTaskQ(ctx context.Context, q sqlExecQuerier, taskID int64)
 			if cue == "" || action == "" || sourceID == 0 {
 				return nil // evidence gate: no write without cue + action + source
 			}
-			id, err := upsertLessonQ(ctx, q, lessonDedupeKey(kind, categoryID, companyID, cue, action),
-				kind, cue, action, categoryID, companyID)
+			key := lessonDedupeKey(kind, categoryID, companyID, cue, action)
+			if fingerprint != "" {
+				key += "|" + fingerprint // keep UNIQUE(dedupe_key) distinct per endpoint
+			}
+			id, err := upsertLessonQ(ctx, q, key,
+				kind, cue, action, categoryID, companyID, fingerprint, true)
 			if err != nil {
 				return err
+			}
+			evDetail := detail
+			if fingerprint != "" {
+				evDetail += " fp=" + fingerprint
 			}
 			if _, err := q.ExecContext(ctx, `
 				INSERT INTO rsi_lesson_evidence(lesson_id,source_kind,source_id,detail)
 				VALUES($1,$2,$3,$4)
 				ON CONFLICT (lesson_id, source_kind, source_id) WHERE withdrawn_at IS NULL
 				DO UPDATE SET detail=EXCLUDED.detail`,
-				id, sourceKind, sourceID, lessonText(detail, lessonDetailMax)); err != nil {
+				id, sourceKind, sourceID, lessonText(evDetail, lessonDetailMax)); err != nil {
+				return err
+			}
+			if _, err := q.ExecContext(ctx, `
+				DELETE FROM rsi_lesson_evidence WHERE lesson_id=$1 AND id NOT IN (
+					SELECT id FROM rsi_lesson_evidence WHERE lesson_id=$1 ORDER BY id DESC LIMIT 8)`, id); err != nil {
 				return err
 			}
 			touched[id] = true
@@ -310,13 +334,37 @@ func extractLessonsForTaskQ(ctx context.Context, q sqlExecQuerier, taskID int64)
 	return len(touched), nil
 }
 
-func upsertLessonQ(ctx context.Context, q sqlExecQuerier, key, kind, cue, action string, categoryID, companyID int64) (int64, error) {
+func upsertLessonQ(ctx context.Context, q sqlExecQuerier, key, kind, cue, action string, categoryID, companyID int64, fingerprint string, verified bool) (int64, error) {
 	var id int64
-	err := q.QueryRowContext(ctx, `
-		INSERT INTO rsi_lessons(dedupe_key,kind,cue,action,category_id,company_id)
-		VALUES($1,$2,$3,$4,NULLIF($5,0),NULLIF($6,0))
+	var err error
+	if fingerprint != "" {
+		// Fingerprint path: one lesson per endpoint/parameter signature. The
+		// partial-index predicate must be repeated for PostgreSQL to pick it.
+		err = q.QueryRowContext(ctx, `
+			INSERT INTO rsi_lessons(dedupe_key,kind,cue,action,category_id,company_id,fingerprint,source_verified)
+			VALUES($1,$2,$3,$4,NULLIF($5,0),NULLIF($6,0),$7,$8)
+			ON CONFLICT (kind, COALESCE(category_id,0), COALESCE(company_id,0), fingerprint) WHERE fingerprint <> '' DO UPDATE SET
+				updated_at=now(),
+				source_verified=rsi_lessons.source_verified OR EXCLUDED.source_verified,
+				status=CASE
+					WHEN rsi_lessons.status='retired'
+					 AND NOT EXISTS (
+					     SELECT 1 FROM rsi_lesson_evidence e
+					     WHERE e.lesson_id=rsi_lessons.id AND e.withdrawn_at IS NULL
+					 )
+					THEN 'candidate'
+					ELSE rsi_lessons.status
+				END
+			RETURNING id`, key, kind, cue, action, categoryID, companyID, fingerprint, verified).Scan(&id)
+		return id, err
+	}
+	// Empty-fingerprint fallback keeps the pre-0041 cue+action identity.
+	err = q.QueryRowContext(ctx, `
+		INSERT INTO rsi_lessons(dedupe_key,kind,cue,action,category_id,company_id,source_verified)
+		VALUES($1,$2,$3,$4,NULLIF($5,0),NULLIF($6,0),$7)
 		ON CONFLICT (dedupe_key) DO UPDATE SET
 			updated_at=now(),
+			source_verified=rsi_lessons.source_verified OR EXCLUDED.source_verified,
 			status=CASE
 				WHEN rsi_lessons.status='retired'
 				 AND NOT EXISTS (
@@ -326,7 +374,7 @@ func upsertLessonQ(ctx context.Context, q sqlExecQuerier, key, kind, cue, action
 				THEN 'candidate'
 				ELSE rsi_lessons.status
 			END
-		RETURNING id`, key, kind, cue, action, categoryID, companyID).Scan(&id)
+		RETURNING id`, key, kind, cue, action, categoryID, companyID, verified).Scan(&id)
 	return id, err
 }
 
@@ -436,7 +484,7 @@ func (d *DB) TaskLessons(ctx context.Context, taskID int64, limit int) ([]Lesson
 	unscoped := len(companyIDs) == 0
 	rows, err := d.QueryContext(ctx, `
 		SELECT l.id, l.kind, l.cue, l.action,
-		       COALESCE(l.category_id,0), COALESCE(l.company_id,0), l.status,
+		       COALESCE(l.category_id,0), COALESCE(l.company_id,0), l.status, l.source_verified,
 		       (SELECT COUNT(*) FROM rsi_lesson_evidence e
 		        WHERE e.lesson_id=l.id AND e.withdrawn_at IS NULL) AS support,
 		       COALESCE((
@@ -455,6 +503,7 @@ func (d *DB) TaskLessons(ctx context.Context, taskID int64, limit int) ([]Lesson
 		  AND (l.category_id IS NULL OR l.category_id=$2)
 		ORDER BY (l.company_id IS NOT NULL AND l.company_id = ANY($1::bigint[])) DESC,
 		         (l.category_id IS NOT NULL AND l.category_id=$2) DESC,
+		         l.source_verified DESC,
 		         CASE l.kind WHEN 'positive' THEN 0 WHEN 'negative' THEN 1 ELSE 2 END,
 		         support DESC, l.id DESC
 		LIMIT $4`, companyIDs, categoryID, unscoped, limit)
@@ -467,7 +516,7 @@ func (d *DB) TaskLessons(ctx context.Context, taskID int64, limit int) ([]Lesson
 		var l Lesson
 		var evidence []byte
 		if err := rows.Scan(&l.ID, &l.Kind, &l.Cue, &l.Action,
-			&l.CategoryID, &l.CompanyID, &l.Status, &l.Support, &evidence); err != nil {
+			&l.CategoryID, &l.CompanyID, &l.Status, &l.SourceVerified, &l.Support, &evidence); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(evidence, &l.Evidence); err != nil {

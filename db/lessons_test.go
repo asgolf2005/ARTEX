@@ -152,7 +152,7 @@ func TestTaskLessonsUsesTaskScopeAndRanksCompanyFirst(t *testing.T) {
 	}
 	t.Cleanup(func() { cleanupExec(t, d, `DELETE FROM rsi_lessons WHERE id=$1`, genericID) })
 
-	got, err := d.TaskLessons(t.Context(), taskA.ID, 8)
+	got, err := d.TaskLessons(t.Context(), taskA.ID, 200)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestTaskLessonsUsesTaskScopeAndRanksCompanyFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cleanupErr(t, "task none", d.DeleteTask(bare.ID)) })
-	gotNone, err := d.TaskLessons(t.Context(), bare.ID, 8)
+	gotNone, err := d.TaskLessons(t.Context(), bare.ID, 200)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestTaskLessonsUsesTaskScopeAndRanksCompanyFirst(t *testing.T) {
 		t.Fatal("company-less task should see the generic lesson")
 	}
 
-	gotB, err := d.TaskLessons(t.Context(), taskB.ID, 8)
+	gotB, err := d.TaskLessons(t.Context(), taskB.ID, 200)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,8 +237,8 @@ func TestExtractLessonsScopesSingleCompanyFromTaskScope(t *testing.T) {
 	t.Cleanup(func() { cleanupErr(t, "extract task", d.DeleteTask(task.ID)) })
 	var extractedFID int64
 	if err := d.QueryRow(`
-		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status)
-		VALUES ($1,'xss','Reflected XSS','reflected in search','high','confirmed')
+		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status,verification_status,poe_level)
+		VALUES ($1,'xss','Reflected XSS','reflected in search','high','confirmed','verified',3)
 		RETURNING id`, task.ID).Scan(&extractedFID); err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestExtractLessonsScopesSingleCompanyFromTaskScope(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("extracted=%d, want 1", n)
 	}
-	lessons, err := d.TaskLessons(t.Context(), task.ID, 8)
+	lessons, err := d.TaskLessons(t.Context(), task.ID, 200)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +396,7 @@ func TestTaskLessonsRanksCategoryBeforeGeneric(t *testing.T) {
 	}
 	t.Cleanup(func() { cleanupExec(t, d, `DELETE FROM rsi_lessons WHERE id=$1`, genericID) })
 
-	got, err := d.TaskLessons(t.Context(), task.ID, 8)
+	got, err := d.TaskLessons(t.Context(), task.ID, 200)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,8 +492,8 @@ func insertLessonFinding(t *testing.T, d *DB, taskID int64, status string) int64
 	t.Helper()
 	var id int64
 	if err := d.QueryRow(`
-		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status)
-		VALUES ($1,'xss','Reflected XSS','reflected in search','high',$2)
+		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status,verification_status,poe_level)
+		VALUES ($1,'xss','Reflected XSS','reflected in search','high',$2,'verified',3)
 		RETURNING id`, taskID, status).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
@@ -519,8 +519,8 @@ func TestExtractLessonsRetractsReversedDisposition(t *testing.T) {
 	label := fmt.Sprintf("reflected in search %d", stamp)
 	var fid int64
 	if err := d.QueryRow(`
-		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status)
-		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed')
+		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status,verification_status,poe_level)
+		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed','verified',3)
 		RETURNING id`, task.ID, cue, label).Scan(&fid); err != nil {
 		t.Fatal(err)
 	}
@@ -533,7 +533,7 @@ func TestExtractLessonsRetractsReversedDisposition(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("first extract=%d, want 1", n)
 	}
-	first, err := d.TaskLessons(t.Context(), task.ID, 8)
+	first, err := d.TaskLessons(t.Context(), task.ID, 200)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -576,7 +576,7 @@ func TestExtractLessonsRetractsReversedDisposition(t *testing.T) {
 		t.Fatalf("withdrawn evidence rows=%d, want the finding kept on the lesson", withdrawn)
 	}
 
-	afterFP, err := d.TaskLessons(t.Context(), task.ID, 8)
+	afterFP, err := d.TaskLessons(t.Context(), task.ID, 200)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -640,15 +640,15 @@ func TestExtractLessonsRetireOnlyWhenLastEvidence(t *testing.T) {
 	label := fmt.Sprintf("reflected in search %d", stamp)
 	var aID, bID int64
 	if err := d.QueryRow(`
-		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status)
-		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed')
+		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status,verification_status,poe_level)
+		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed','verified',3)
 		RETURNING id`, task.ID, cue, label).Scan(&aID); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cleanupExec(t, d, `DELETE FROM findings WHERE id=$1`, aID) })
 	if err := d.QueryRow(`
-		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status)
-		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed')
+		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status,verification_status,poe_level)
+		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed','verified',3)
 		RETURNING id`, task.ID, cue, label).Scan(&bID); err != nil {
 		t.Fatal(err)
 	}
@@ -657,7 +657,7 @@ func TestExtractLessonsRetireOnlyWhenLastEvidence(t *testing.T) {
 	if _, err := d.ExtractLessonsForTask(t.Context(), task.ID); err != nil {
 		t.Fatal(err)
 	}
-	lessons, err := d.TaskLessons(t.Context(), task.ID, 8)
+	lessons, err := d.TaskLessons(t.Context(), task.ID, 200)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -694,7 +694,7 @@ func TestExtractLessonsRetireOnlyWhenLastEvidence(t *testing.T) {
 		t.Fatalf("shared positive should stay active with support 1, got status=%s support=%d", status, support)
 	}
 
-	after, err := d.TaskLessons(t.Context(), task.ID, 8)
+	after, err := d.TaskLessons(t.Context(), task.ID, 200)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -733,8 +733,8 @@ func TestExtractLessonsRetractsAllRetests(t *testing.T) {
 	label := fmt.Sprintf("reflected in search %d", stamp)
 	var fid int64
 	if err := d.QueryRow(`
-		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status)
-		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed')
+		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status,verification_status,poe_level)
+		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed','verified',3)
 		RETURNING id`, task.ID, cue, label).Scan(&fid); err != nil {
 		t.Fatal(err)
 	}
@@ -805,8 +805,8 @@ func TestExtractLessonsDoesNotUnretireWithEvidence(t *testing.T) {
 	label := fmt.Sprintf("reflected in search %d", stamp)
 	var fid int64
 	if err := d.QueryRow(`
-		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status)
-		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed')
+		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status,verification_status,poe_level)
+		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed','verified',3)
 		RETURNING id`, task.ID, cue, label).Scan(&fid); err != nil {
 		t.Fatal(err)
 	}
@@ -852,8 +852,8 @@ func TestExtractLessonsLeavesAdopted(t *testing.T) {
 	label := fmt.Sprintf("reflected in search %d", stamp)
 	var fid int64
 	if err := d.QueryRow(`
-		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status)
-		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed')
+		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status,verification_status,poe_level)
+		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed','verified',3)
 		RETURNING id`, task.ID, cue, label).Scan(&fid); err != nil {
 		t.Fatal(err)
 	}
@@ -896,8 +896,8 @@ func TestExtractLessonsReopenRetractsNothing(t *testing.T) {
 	label := fmt.Sprintf("reflected in search %d", stamp)
 	var fid int64
 	if err := d.QueryRow(`
-		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status)
-		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed')
+		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status,verification_status,poe_level)
+		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed','verified',3)
 		RETURNING id`, task.ID, cue, label).Scan(&fid); err != nil {
 		t.Fatal(err)
 	}
@@ -939,8 +939,8 @@ func TestDispositionChangeExtractsLessons(t *testing.T) {
 	label := fmt.Sprintf("reflected in search %d", stamp)
 	var fid int64
 	if err := d.QueryRow(`
-		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status)
-		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed')
+		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status,verification_status,poe_level)
+		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed','verified',3)
 		RETURNING id`, task.ID, cue, label).Scan(&fid); err != nil {
 		t.Fatal(err)
 	}
@@ -982,8 +982,8 @@ func TestNegativeStatusReplacesPriorNegativeLesson(t *testing.T) {
 	label := fmt.Sprintf("reflected in search %d", stamp)
 	var fid int64
 	if err := d.QueryRow(`
-		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status)
-		VALUES ($1,$2,'Reflected XSS',$3,'high','false_positive')
+		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status,verification_status,poe_level)
+		VALUES ($1,$2,'Reflected XSS',$3,'high','false_positive','verified',3)
 		RETURNING id`, task.ID, cue, label).Scan(&fid); err != nil {
 		t.Fatal(err)
 	}
@@ -1041,8 +1041,8 @@ func TestMultiCompanyExtractStillRetracts(t *testing.T) {
 	label := fmt.Sprintf("reflected in search %d", stamp)
 	var fid int64
 	if err := d.QueryRow(`
-		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status)
-		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed')
+		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status,verification_status,poe_level)
+		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed','verified',3)
 		RETURNING id`, task.ID, cue, label).Scan(&fid); err != nil {
 		t.Fatal(err)
 	}
@@ -1104,8 +1104,8 @@ func TestMultiCompanyExtractKeepsUnchangedNegative(t *testing.T) {
 	t.Cleanup(func() { cleanupExec(t, d, `DELETE FROM rsi_lessons WHERE cue=$1`, cue) })
 	var fid int64
 	if err := d.QueryRow(`
-		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status)
-		VALUES ($1,$2,'Reflected XSS',$3,'high','false_positive')
+		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status,verification_status,poe_level)
+		VALUES ($1,$2,'Reflected XSS',$3,'high','false_positive','verified',3)
 		RETURNING id`, task.ID, cue, label).Scan(&fid); err != nil {
 		t.Fatal(err)
 	}
@@ -1185,8 +1185,8 @@ func TestNegativeStatusSurvivesActionCap(t *testing.T) {
 	}
 	var fid int64
 	if err := d.QueryRow(`
-		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status)
-		VALUES ($1,$2,'Reflected XSS',$3,'high','false_positive')
+		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status,verification_status,poe_level)
+		VALUES ($1,$2,'Reflected XSS',$3,'high','false_positive','verified',3)
 		RETURNING id`, task.ID, cue, summary).Scan(&fid); err != nil {
 		t.Fatal(err)
 	}
@@ -1247,8 +1247,8 @@ func TestCautionNeedsFindingOutcome(t *testing.T) {
 	for _, status := range []string{FindingPending, FindingInProgress} {
 		var fid int64
 		if err := d.QueryRow(`
-			INSERT INTO findings(task_id,vulnclass,name,summary,severity,status)
-			VALUES ($1,$2,'Reflected XSS','reflected in search','high',$3)
+			INSERT INTO findings(task_id,vulnclass,name,summary,severity,status,verification_status,poe_level)
+			VALUES ($1,$2,'Reflected XSS','reflected in search','high',$3,'verified',3)
 			RETURNING id`, task.ID, cue, status).Scan(&fid); err != nil {
 			t.Fatal(err)
 		}
@@ -1291,8 +1291,8 @@ func TestFalsePositiveWithdrawsRetestCaution(t *testing.T) {
 	t.Cleanup(func() { cleanupExec(t, d, `DELETE FROM rsi_lessons WHERE cue=$1`, cue) })
 	var fid int64
 	if err := d.QueryRow(`
-		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status)
-		VALUES ($1,$2,'Reflected XSS','reflected in search','high','confirmed')
+		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status,verification_status,poe_level)
+		VALUES ($1,$2,'Reflected XSS','reflected in search','high','confirmed','verified',3)
 		RETURNING id`, task.ID, cue).Scan(&fid); err != nil {
 		t.Fatal(err)
 	}
@@ -1388,8 +1388,8 @@ func TestExtractLessonsIgnoresUnfinishedRetests(t *testing.T) {
 	t.Cleanup(func() { cleanupExec(t, d, `DELETE FROM rsi_lessons WHERE cue=$1`, cue) })
 	var fid int64
 	if err := d.QueryRow(`
-		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status)
-		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed')
+		INSERT INTO findings(task_id,vulnclass,name,summary,severity,status,verification_status,poe_level)
+		VALUES ($1,$2,'Reflected XSS',$3,'high','confirmed','verified',3)
 		RETURNING id`, task.ID, cue, label).Scan(&fid); err != nil {
 		t.Fatal(err)
 	}
@@ -1449,7 +1449,7 @@ func TestExtractLessonsIgnoresUnfinishedRetests(t *testing.T) {
 
 func findLessonByAction(t *testing.T, d *DB, taskID int64, kind, actionPrefix, label string) *Lesson {
 	t.Helper()
-	lessons, err := d.TaskLessons(t.Context(), taskID, 8)
+	lessons, err := d.TaskLessons(t.Context(), taskID, 200)
 	if err != nil {
 		t.Fatal(err)
 	}

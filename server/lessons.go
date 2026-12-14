@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -47,12 +49,12 @@ func (s *Server) wireTaskLessons(t *Task, wk *agent.Worker, pl *agent.Planner) {
 	if err != nil {
 		return
 	}
-	lessons, err := s.m.PG().TaskLessons(context.Background(), taskID, 8)
+	lessons, err := s.m.PG().TaskLessons(context.Background(), taskID, 12)
 	if err != nil {
 		log.Printf("[rsi] lesson selection failed for task %s: %v", t.ID, err)
 		return
 	}
-	block, ids := db.RenderLessons(lessons, 1800)
+	block, ids := renderLessonsBlock(lessons)
 	if block == "" {
 		return
 	}
@@ -63,6 +65,36 @@ func (s *Server) wireTaskLessons(t *Task, wk *agent.Worker, pl *agent.Planner) {
 	if err := s.m.PG().LogLessonUsage(context.Background(), taskID, ids, mode); err != nil {
 		log.Printf("[rsi] lesson usage log failed for task %s: %v", t.ID, err)
 	}
+}
+
+// lessonsBlockMaxChars bounds the injected lesson block in bytes (the renderer
+// caps in runes, so ASCII text is under this byte budget).
+const lessonsBlockMaxChars = 4096
+
+// lessonBlockLimit is the hard entry cap independent of the byte cap.
+const lessonBlockLimit = 12
+
+// renderLessonsBlock assembles the injected block: verified first, then support,
+// at most 12 entries and 4 KiB, with a marker for what was dropped.
+func renderLessonsBlock(lessons []db.Lesson) (string, []int64) {
+	sorted := append([]db.Lesson(nil), lessons...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].SourceVerified != sorted[j].SourceVerified {
+			return sorted[i].SourceVerified
+		}
+		return sorted[i].Support > sorted[j].Support
+	})
+	omitted := 0
+	if len(sorted) > lessonBlockLimit {
+		omitted = len(sorted) - lessonBlockLimit
+		sorted = sorted[:lessonBlockLimit]
+	}
+	block, ids := db.RenderLessons(sorted, lessonsBlockMaxChars)
+	omitted += len(sorted) - len(ids)
+	if omitted > 0 {
+		block += fmt.Sprintf("\n[+%d more]", omitted)
+	}
+	return block, ids
 }
 
 // taskLessons returns the lessons visible to one task plus the rendered block.
