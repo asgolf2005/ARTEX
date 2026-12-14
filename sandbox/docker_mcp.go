@@ -138,8 +138,12 @@ func (b *DockerBackend) ensureMCP(ctx context.Context, tc *taskContainers, name 
 		}
 		m.id = ""
 	}
-	proxy := "artex-egress-" + tc.taskID
+	proxy := ProxyName(tc.taskID)
 	env := mcpContainerEnv(proxy)
+	if len(b.cfg.ADBAllowEndpoints) > 0 {
+		socksURL := fmt.Sprintf("socks5h://%s:%d", proxy, DefaultSocksPort)
+		env = append(env, adbClientEnv(b.cfg.ADBAllowEndpoints[0], socksURL, b.cfg.ADBSerial)...)
+	}
 	// The bridge applies only the administrator's explicit process environment.
 	containerName := mcpContainerName(tc.taskID, name)
 	id, err := b.createContainer(ctx, containerName, map[string]any{

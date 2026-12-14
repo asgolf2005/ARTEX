@@ -617,13 +617,19 @@ func writeIntentAutoScope(as *db.AssetStore, taskID int64, assets []*db.Asset, c
 	if as == nil || !coverageEnabled {
 		return
 	}
+	frontierAssetIDs := make([]int64, 0, len(assets))
 	for _, a := range assets {
 		if a == nil {
 			continue
 		}
-		_ = as.AddAutoScope(taskID, a.Type, a.Domain, a.URL, a.IP)
+		_ = as.AddAutoScope(taskID, a.Type, notSandboxProxy(taskID, a.Domain), notSandboxProxy(taskID, a.URL), notSandboxProxy(taskID, a.IP))
+		if a.ID > 0 {
+			frontierAssetIDs = append(frontierAssetIDs, a.ID)
+		}
 	}
-	_, _, _ = as.SeedFrontierSurfaces(taskID, assets)
+	if len(frontierAssetIDs) > 0 {
+		_, _, _ = as.SeedFrontierAssetsInDeclaredScope(taskID, frontierAssetIDs)
+	}
 }
 
 // Execute runs one intent. hooks (the per-task Guard) gates every tool call; may
@@ -649,6 +655,9 @@ func (w *Worker) ExecuteWithMessage(ctx context.Context, name string, taskID int
 
 func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.AssetStore, ts *db.ExplorationStore, intent *db.Node, hooks harness.HookRunner, emit func(db.Activity), enr EnrichTrigger, notifyFinding func(int64, string), requestID, message string) (harness.TerminalReason, WriteCounts, error) {
 	tsx := NewToolSet(ts, name)
+	if turboFromContext(ctx) && !gateConstantEnvExplicit() {
+		tsx.SetGateConstantStrict(false)
+	}
 	tsx.SetFindingRecorder(w.findingRecorder)
 	tsx.SetTriageClient(w.triage)
 	tsx.SetTaskID(taskID)
@@ -681,7 +690,8 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	ctx = WithFailLoopGuard(ctx)
 	gateTraffic := w.gateTraffic
 	ctx = WithGateConstantHooks(ctx, GateConstantHooks{
-		Traffic: gateTraffic,
+		Traffic:           gateTraffic,
+		DisableSweepAbort: turboFromContext(ctx) && !tsx.isGateConstantStrict(),
 		RecordGateConstant: func(gRec GateConstantRecord) (int64, error) {
 			return RecordGateConstantFact(ts, intent.ID, gRec)
 		},

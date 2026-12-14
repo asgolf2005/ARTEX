@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -84,6 +85,8 @@ type Task struct {
 	TargetGuard          *guard.Guard           `json:"-"` // planner and main-agent hooks: target gate only
 	notify               chan struct{}
 	lifecycleMu          sync.RWMutex
+	// Protected by Server.concMu until a local pause finishes cleanup and persistence.
+	localPauseIncomplete bool
 	llmMu                sync.RWMutex
 	// targetGate is the task's opt-in to the approval gate for asset targets.
 	// Atomic: it is switched through the API while tool calls read it.
@@ -323,6 +326,27 @@ type Manager struct {
 	// value, the active pool entry and what is applied all come from the same
 	// write. Never held with mu by the caller: apply takes mu itself.
 	globalProxyMu sync.Mutex
+
+	// onTerminal is notified after a task transitions into a terminal status
+	// (SetTaskStatus / won SetTaskStatusGuarded). Guarded by mu.
+	onTerminal func(taskID string)
+}
+
+// SetTerminalHook registers a callback fired whenever a task reaches a terminal
+// status (done, failed, timeout). The callback must be non-blocking.
+func (m *Manager) SetTerminalHook(fn func(taskID string)) {
+	m.mu.Lock()
+	m.onTerminal = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) notifyTerminal(taskID string) {
+	m.mu.Lock()
+	fn := m.onTerminal
+	m.mu.Unlock()
+	if fn != nil {
+		fn(taskID)
+	}
 }
 
 // Settings keys the UI toggles at runtime.
@@ -522,21 +546,32 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	m.interceptor.SetToolProxyCheck(m.toolUsesProxy)
 	// The platform's own endpoints need no target approval.
 	m.interceptor.SetDerivedExemptions(m.targetGateEndpoints)
+	// Platform endpoints exempt only for worker commands (e.g. configured ADB
+	// device endpoints), never for direct panel connections or task_scope.
+	m.interceptor.SetWorkerCommandExemptions(m.workerCommandGateEndpoints)
 	if proxyAddr != "" {
 		tr, err := traffic.Open(filepath.Join(dir, "traffic"), proxyAddr)
 		if err != nil {
 			log.Printf("[traffic] disabled: %v", err)
 		} else {
-			err = tr.RecoverHostDeleteStages(func(_ int64, taskID int64) (bool, error) {
-				if taskID <= 0 {
-					return false, errors.New("archived traffic staging log is missing the task ID")
+			err = tr.RecoverHostDeleteStages(func(archiveID int64, taskID int64) (bool, error) {
+				if archiveID <= 0 || taskID <= 0 {
+					return false, errors.New("archived traffic staging log is missing archive or task ID")
+				}
+				archive, archErr := pg.GetTaskArchive(archiveID)
+				if archErr != nil {
+					return false, archErr
+				}
+				if archive == nil || archive.TaskID != taskID || archive.ArchivePath == "" || archive.SHA256 == "" {
+					return false, nil
 				}
 				task, taskErr := pg.GetTask(taskID)
 				if taskErr != nil {
 					return false, taskErr
 				}
-				// Archived/permanently deleted tasks are hidden from GetTask. A
-				// restored task is visible and needs the staged traffic put back.
+				// Committed archives hide the task from GetTask while recording
+				// the stored archive path and checksum. A restored task is visible
+				// again and needs any leftover staged traffic put back.
 				return task == nil, nil
 			})
 			if err != nil {
@@ -581,7 +616,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 			agent.SetSandboxRecordingProxy(tr.ProxyAddr(), tr.PinUpstream)
 			go func() {
 				log.Printf("[traffic] recording proxy on %s (set HTTP_PROXY=%s + trust _ca CA)", proxyAddr, tr.ProxyAddr())
-				if err := tr.Start(); err != nil {
+				if err := tr.Start(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 					log.Printf("[traffic] proxy stopped: %v", err)
 				}
 			}()
@@ -1258,6 +1293,15 @@ func (m *Manager) targetGateEndpoints() []string {
 	return append(out, searchProxy, m.ProxyAddr(), m.GlobalProxy())
 }
 
+// workerCommandGateEndpoints lists platform endpoints (such as configured ADB
+// device endpoints from ARTEX_ADB_ENDPOINTS) that only worker commands may name
+// without target approval. They are read on every gated worker command check,
+// never stored in task_scope, and never applied to direct panel connections or
+// non-worker tools.
+func (m *Manager) workerCommandGateEndpoints() []string {
+	return intercept.ADBEndpointsFromEnv()
+}
+
 // UpdateTaskMetadata changes list-only task metadata without interrupting any
 // planner, main-agent, or worker call.
 func (m *Manager) UpdateTaskMetadata(taskID string, patch pgdb.TaskPatch) (*Task, error) {
@@ -1835,6 +1879,7 @@ func (m *Manager) SetTaskStatusGuarded(id, status, endReason string) (won bool, 
 	}
 	m.mu.Unlock()
 	m.extractLessons(n)
+	m.notifyTerminal(id)
 	return true, nil
 }
 
@@ -1868,6 +1913,7 @@ func (m *Manager) SetTaskStatus(id, status string) error {
 	m.mu.Unlock()
 	if pgdb.IsTerminal(status) {
 		m.extractLessons(n)
+		m.notifyTerminal(id)
 	}
 	return nil
 }
@@ -2181,6 +2227,12 @@ func taskFileStageEntryValid(dataDir, parent, taskID, name string) bool {
 // directory, which shareRunDirs does not share. Symlinks are never followed.
 func recoverTaskFileStages(dataDir string, taskAlive func(int64) (bool, error)) error {
 	var errs []error
+	// Use one DB result per task across all three parents. A transient lookup
+	// failure leaves the whole task staged for the next recovery pass.
+	checks := make(map[int64]struct {
+		alive bool
+		err   error
+	})
 	// The parents stageTaskFiles stages in: the task workspace, the spill
 	// directory (agent.TaskSpillDir) and the transcripts.
 	parents := []string{
@@ -2204,12 +2256,16 @@ func recoverTaskFileStages(dataDir string, taskAlive func(int64) (bool, error)) 
 			}
 			stageDir := filepath.Join(parent, entry.Name())
 			n, _ := strconv.ParseInt(taskID, 10, 64)
-			alive, err := taskAlive(n)
-			if err != nil {
-				errs = append(errs, fmt.Errorf("check task %s for %s: %w", taskID, stageDir, err))
+			check, ok := checks[n]
+			if !ok {
+				check.alive, check.err = taskAlive(n)
+				checks[n] = check
+			}
+			if check.err != nil {
+				errs = append(errs, fmt.Errorf("check task %s for %s: %w", taskID, stageDir, check.err))
 				continue
 			}
-			if !alive {
+			if !check.alive {
 				if err := os.RemoveAll(stageDir); err != nil {
 					errs = append(errs, fmt.Errorf("remove task file stage %s: %w", stageDir, err))
 				}

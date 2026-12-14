@@ -18,7 +18,7 @@ from disposable per-task **worker** containers (`artex-worker:local`).
    one egress proxy per task by Docker label (`artex.task=<id>`).
 3. **`artex-worker-<id>` (`artex-worker:local`)**: Runs as `10001:10001`,
    `--read-only`, `--cap-drop ALL`, `--security-opt no-new-privileges:true`,
-   `--pids-limit 512`, `--memory 2g`, `--cpus 2`, bounded `tmpfs` on `/tmp` and
+   `--pids-limit 512`, `--memory 2g` by default ([configurable](#worker-memory-limits)), `--cpus 2`, bounded `tmpfs` on `/tmp` and
    `/home/exec`, mounted **only** with `/app/data/tasks/<id>:/workspace:rw` (plus
    optional operator-allowlisted read-only binds strictly under `/mnt/extra/<subpath>`,
    a root-owned prefix on the read-only rootfs outside `/workspace`, when
@@ -50,8 +50,10 @@ from disposable per-task **worker** containers (`artex-worker:local`).
    `exact_ip`, `cidr`) is applied **before** the allowlists and to resolved
    addresses, so a rule denies even when the host is in scope. Exec and stdio
    MCP requests both carry the list to the runner, which hands it to the proxy;
-   the panel does not populate it yet, so no block rule is enforced here until
-   it does. Logs one JSON line per connection to
+   the panel loads enabled global asset blocks and task-level `action=block`
+   rules into every sandbox run; malformed rules or a failed rule read fail
+   closed. URL-only and fuzzy-IP rules remain enforced by the target gate
+   because they have no safe raw-socket equivalent. Logs one JSON line per connection to
    `/app/data/egress-audit/<id>/egress.jsonl` and stdout.
 
 ## Running with the sandbox
@@ -104,6 +106,41 @@ worker have separate package lists in [the panel Dockerfile](../Dockerfile) and
 [the worker Dockerfile](../Dockerfile.worker). The task egress policy also
 applies to any runtime dependency downloads initiated inside the worker.
 
+### Android emulator (optional KVM)
+
+The worker has no `/dev/kvm`, so an Android emulator inside it runs in TCG (software): it works, but slowly. With `ARTEX_WORKER_KVM=on` the runner passes `/dev/kvm` into the worker and adds `ARTEX_WORKER_KVM_GID` as a supplementary group (the device is `root:kvm 0660` on the host and the worker runs as uid 10001). The host must expose the device and the worker image must carry the emulator. Off by default: `/dev/kvm` lets the agent create virtual machines, which widens the sandbox.
+
+### Android ADB endpoint (worker and REA MCP)
+
+A task reaches an external Android device only through a runner-configured ADB
+server endpoint; the worker has no direct route and no host subnet enters
+`task_scope`. Set two runner variables:
+
+- `ARTEX_ADB_ENDPOINTS`: exact `ip:port` entries (optional `tcp:` prefix) for
+  the ADB **server** endpoint, for example `172.22.0.1:5037`. The runner gives
+  each task egress proxy an exact SOCKS5-only allowance for these entries (never
+  a CIDR, never HTTP/HTTPS) and passes the first one to the worker and the REA
+  MCP container as `ARTEX_ADB_ENDPOINT`.
+- `ARTEX_ADB_SERIAL`: the one device serial exposed to tasks (`adb devices`
+  format, for example `emulator-5554`). It is required for the ADB path and is
+  enforced by the egress proxy's ADB protocol filter and by the task broker; no
+  other device serial on that ADB server is visible or reachable.
+
+The worker and REA MCP images install a pinned platform-tools `adb` shim
+(`/usr/local/bin/adb`, Linux/amd64) and `artex-adb-broker`. On first use the
+shim starts the broker on worker loopback; the real adb client talks to
+`ADB_SERVER_SOCKET=tcp:127.0.0.1:5037`. The broker tunnels every connection
+through the task SOCKS5 proxy to the exact endpoint, pins the serial, refuses
+server-wide commands (`host:kill`, another device transport, `host:forward`),
+refuses `reboot` and `tcpip`, and implements `adb forward tcp:<port> ...` as a
+loopback listener inside the task container. Frida therefore reaches the device
+through `adb forward` (or the REA remote-device tool) without exposing a second
+host port. The egress proxy independently parses the ADB control stream on the
+allowed endpoint, so a worker process that opens its own SOCKS5 connection still
+cannot kill the server, address another device or send unsafe services. The
+existing exact-IP allowance, block-rule precedence and `allow_adb`/`deny_adb`
+audit decisions are unchanged.
+
 `nmap` on the worker PATH is a TCP connect scan through the task proxy
 ([cmd/artex-nmap](../cmd/artex-nmap), installed as `/usr/local/bin/nmap`). The
 worker has no default route and stock nmap ignores `ALL_PROXY`, so
@@ -140,7 +177,8 @@ target approval gate still applies.
 The worker, proxy and network are removed when the retest finishes, fails or is
 cancelled; workspace files and the conversation transcript are retained. A new
 retest uses a new workspace. Follow-up discussion of a completed retest and
-ordinary standalone chats do not gain sandbox execution context (see #805).
+ordinary standalone chats do not gain sandbox execution context, so they are not
+offered Bash, WebFetch or custom command, script and HTTP tools (see #805).
 Check the transcript before interpreting **Cannot confirm**: a denied target,
 missing worker dependency or unavailable runner still prevents verification.
 
@@ -206,6 +244,20 @@ ARTEX_SANDBOX_DOCKER_TEST=1 go test ./sandbox -run TestDockerTimeoutRemovesDetac
 
 - **No scope drift (`approved_by_operator`)**: Only operator-approved `task_scope` rows (`approved_by_operator = true`, set exclusively via the operator API/UI or `TaskCreateOptions.CompanyIDs`) and operator `task_intercept_rules` grant sandbox egress to Bash, `WebFetch`, and the shared browser. Agent-added (`add_task_scope`), auto-added (`insert_assets`), and expanded rows are coverage-only (`approved_by_operator = false`). Tasks with no approved scope deny all egress by default.
 
+### Worker memory limits
+
+Each Docker worker defaults to **2048 MiB (2 GiB)**. At startup, `artex-runner`
+reads `ARTEX_WORKER_MEMORY_MIB` as an integer from **512 to 32768**. An empty
+value keeps the default. Invalid values log a warning and fall back to 2048 MiB.
+
+The limit applies when Docker creates the worker. Existing containers keep
+their previous limits, even after a runner restart. A replacement worker for
+the same task uses the current setting.
+
+Kubernetes uses `ARTEX_KUBE_WORKER_MEMORY_LIMIT` (default `2Gi`). The Docker
+egress proxy keeps its 256 MiB limit, and [MCP containers](MCP-CONTAINERS.md)
+use the `memory_mib` value from their own profiles.
+
 ### Traffic capture of worker commands
 
 With traffic capture on and `ARTEX_CAPTURE_UPSTREAM` set on the runner (the compose files set it to
@@ -216,7 +268,7 @@ traffic of a sandboxed worker's commands lands in the traffic store, as a local 
    each plain-HTTP request and each `CONNECT` against the task policy (scope, never-list), with the
    same denial and the same audit entry (`http`, `https-connect`) as without capture.
 2. An allowed request is handed to the recording proxy at `ARTEX_CAPTURE_UPSTREAM` with the
-   `Proxy-Authorization` marker `artex-capture:<direct port>:<capture token>`; the recording proxy
+   `Proxy-Authorization` marker `artex-capture:<direct port>:<capture token>[:<task id>]` (the task id attributes the recorded exchanges; it is not part of the authenticated secret); the recording proxy
    records it (and paces it under the noise profile, as it paces local Bash). The token is a secret
    the recording proxy makes at startup; the panel sends it with each exec request and the runner
    gives it to the task's egress proxy only. The recording proxy opens the chain for a marker with
