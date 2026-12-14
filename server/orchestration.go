@@ -869,7 +869,7 @@ func (s *Server) reseedAutoPrompt() {
 // settings flag guard → done only once. Fresh DBs need nothing (SeedPromptIfEmpty already seeds the latest default). Structurally identical to
 // reseedGoalsPrompt.
 func (s *Server) reseedPlannerPrompt() {
-	const flag = "planner_prompt_compact_realistic_v2"
+	const flag = "planner_prompt_compact_realistic_v3"
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}
@@ -890,7 +890,7 @@ func (s *Server) reseedPlannerPrompt() {
 		log.Printf("[prompts] failed to refresh planner prompt to the new default: %v", err)
 		return
 	}
-	log.Printf("[prompts] planner prompt: appended a new default version (slimmed rework + restraint demoted to dedup + depth-first + bounded negative re-checks, one-time)")
+	log.Printf("[prompts] planner prompt: appended a new default version (confirm/refute passes register findings, one-time)")
 }
 
 // reseedWorkerPrompt refreshes the worker prompt to [the current code default] — the record_fact section of the default body dropped the whole "for negative conclusions,
@@ -900,7 +900,7 @@ func (s *Server) reseedPlannerPrompt() {
 // SeedPromptIfEmpty is first-insert-only; versions already in old DBs never got it, so version management [appends a new version] and switches to it; old versions stay in history and can be recovered.
 // settings flag guard → done only once. Fresh DBs need nothing. Structurally identical to reseedGoalsPrompt.
 func (s *Server) reseedWorkerPrompt() {
-	const flag = "worker_prompt_compact_v5"
+	const flag = "worker_prompt_compact_v6"
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}
@@ -921,7 +921,7 @@ func (s *Server) reseedWorkerPrompt() {
 		log.Printf("[prompts] failed to refresh worker prompt to the new default: %v", err)
 		return
 	}
-	log.Printf("[prompts] worker prompt: appended a new default version (evidence quotes output lines only, the command goes in detail, one-time)")
+	log.Printf("[prompts] worker prompt: appended a new default version (confirm/refute verdicts map to finding vs negative fact, one-time)")
 }
 
 // reporterToolCallMessage must unconditionally require reading get_finding_traffic once before writing the report.

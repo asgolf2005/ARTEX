@@ -764,6 +764,9 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		t.leaseStatus(),
 		t.waitForLease(),
 		t.taskBriefTool(),
+		// browser: JavaScript login flows (converged SAML login, SPA auth) the
+		// HTTP tools cannot finish; writes the session to the task directory.
+		t.browserTool(),
 		// The following tools are still [not given] to workers, reserved for
 		// planner/main (reading context, cross-work retrospection are planning duties; a
 		// worker only executes and writes back its single intent):

@@ -36,6 +36,11 @@ COPY cmd/artex-nmap/ ./cmd/artex-nmap/
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/artex-exec-wrap ./cmd/artex-exec-wrap \
  && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/artex-nmap ./cmd/artex-nmap
 
+# Node runtime for the browser tool. Debian bookworm's node is 18, but
+# @playwright/cli requires >=20, so copy Node 22 from the official image and
+# install the pinned browser stack in the final stage below.
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS node
+
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 RUN set -eux; \
     apt-get update; \
@@ -50,6 +55,30 @@ RUN set -eux; \
     chown 0:0 /mnt/extra; \
     chmod 0755 /mnt/extra; \
     find / -xdev -perm /6000 -type f -exec chmod a-s {} +
+
+# Pinned Playwright CLI + Chromium for the browser tool (agent/browser.go). The
+# pins match the panel Dockerfile; server/playwright_pins_test.go refuses older
+# ones. Chromium's system dependencies come from --with-deps; the browsers live
+# under a world-readable path because the worker runs as uid 10001 on a
+# read-only rootfs. HTTPS_PROXY and the capture CA are supplied by the runner
+# per task; the browser tool exports the proxy to Chromium.
+ARG PLAYWRIGHT_CLI_VERSION=0.1.25
+ARG PLAYWRIGHT_VERSION=1.65.1
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN set -eux; \
+    ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm; \
+    ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx; \
+    npm install -g "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}" "playwright@${PLAYWRIGHT_VERSION}"; \
+    playwright install --with-deps chromium; \
+    chrome="$(find /opt/ms-playwright -type f -name chrome | head -n1)"; \
+    [ -n "$chrome" ]; \
+    ln -s "$chrome" /usr/local/bin/chromium; \
+    command -v playwright-cli; \
+    command -v chromium; \
+    rm -rf /var/lib/apt/lists/*; \
+    chmod -R a+rX /opt/ms-playwright /usr/local/lib/node_modules /usr/local/bin
 
 # artex-runner sets PYTHONPYCACHEPREFIX to this directory so Python never reads
 # a __pycache__ shipped inside /workspace. Prebuilding the system modules here
