@@ -27,7 +27,7 @@ check-dsn:
 
 check-tests: check-dsn
 	@start=$$(date +%s); \
-	 ARTEX_TEST_POOL=1 ARTEX_PG_DSN="$$ARTEX_PG_DSN" go test ./db/ -count=1 -timeout 4200s -parallel 4; rc=$$?; \
+	 ARTEX_TEST_POOL=1 ARTEX_PG_DSN="$$ARTEX_PG_DSN" go test ./db/ -count=1 -timeout 900s -parallel 4; rc=$$?; \
 	 end=$$(date +%s); elapsed=$$((end-start)); echo "db elapsed=$${elapsed}s"; \
 	 if [ $$rc -ne 0 ]; then exit $$rc; fi; \
 	 if [ $$elapsed -lt 60 ]; then echo "db suite finished in $${elapsed}s (<60s): a skip or cache hit cannot pass"; exit 1; fi; \
