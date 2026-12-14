@@ -86,3 +86,7 @@ cookies.tsv
 mail_hits.tsv
 backfill-fingerprints
 ^C
+
+# runtime state dumps and scratch cookie jar
+state-*.txt
+sso.jar
