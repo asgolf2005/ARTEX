@@ -78,3 +78,11 @@ staging/app/
 # target sweep runtime artifacts
 targets/*/*.pid
 targets/*/*.log
+
+# local secrets and runtime output
+.artex_token
+.env.bak*
+cookies.tsv
+mail_hits.tsv
+backfill-fingerprints
+^C
