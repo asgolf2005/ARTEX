@@ -31,6 +31,9 @@ var noTargetTools = strSet(
 	"set_goals", "set_constraints", "list_goals", "prove_goal", "goal_met",
 	"insert_assets", "add_company_scope", "add_task_scope", "list_assets",
 	"list_untested_assets", "list_companies", "report_finding", "record_fact",
+	// browser: the target URL rides in a free-form playwright command; the task's
+	// egress proxy enforces scope for every navigation.
+	"browser",
 	"save_task_credential", "list_task_credentials", "ingest_bbot", "ingest_scan_output", "record_coverage",
 	// taxonomy lookup: the input is an id or a keyword, never a connection
 	"knowledge_lookup",
