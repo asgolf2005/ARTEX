@@ -92,3 +92,6 @@ backfill-fingerprints
 # runtime state dumps and scratch cookie jar
 state-*.txt
 sso.jar
+
+# per-target recon artifacts (report, creds, sweep output)
+targets/
