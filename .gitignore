@@ -72,3 +72,9 @@ posture-runs/
 
 # benchmark runner output (one dir per run)
 benchmark-results/
+
+# scratch target checkout with its own .git (embedded gitlink otherwise)
+staging/app/
+# target sweep runtime artifacts
+targets/*/*.pid
+targets/*/*.log
