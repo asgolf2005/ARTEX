@@ -129,9 +129,14 @@ Generated test package inventory (the only way to produce it is pasting `make ha
 ```text
 <!-- packages:begin -->
 agent
+android
 archivestore
 chatbridge
 cmd/artex
+cmd/artex-adb
+cmd/artex-adb-broker
+cmd/artex-adb-relay
+cmd/artex-android-surface
 cmd/artex-archive-check
 cmd/artex-egress-proxy
 cmd/artex-evidence-verify
@@ -150,9 +155,13 @@ ghidra
 guard
 hardening
 intercept
+internal
+internal/fp
 internal/managementnet
 internal/testnet
+internal/vedascatalog
 knowledge
+landlock
 llmpolicy
 llmpool
 llmrec
@@ -394,3 +403,36 @@ REPORT — this block only, verbatim output, no prose padding
 - Per-host rate governor with backoff — deferred, large (scheduler state + backoff).
 - PII redaction — deferred, large (capture/output filter and tests).
 - Calibration: 0 findings on a non-Juice staging host; transfer unproven — one run, target surface unknown.
+
+# 21. Environment and state (2026-12-15)
+
+### 21.1 Scope
+
+This host runs the base compose file plus `compose.override.yml` plus
+`docker-compose.egress.yml`. `docker-compose.sandbox.yml` is not used. The full `-f` set
+is required for every compose command; a bare `up` auto-loads the override and silently
+changes `artex`.
+
+### 21.2 Egress guard is fail-open
+
+The guard (`network_mode: host`, `CAP_NET_ADMIN`) installs `DOCKER-USER` rules and a
+DNS DNAT. Without it, bridge egress is direct/open; only DNS through
+`172.31.250.1` breaks. Guard death is therefore silent and open, not blocked.
+
+### 21.3 PostgreSQL
+
+No published port. Reachable only by container IP on `artex_default`, and that IP moves on every recreate. `check-dsn` does not derive the DSN — it only asserts `ARTEX_PG_DSN` is exported — so the operator supplies it and must re-read the IP after any recreate. Publishing `127.0.0.1:5432` makes the DSN stable; until then, re-derive the host before every test run. Test runs require `ARTEX_TEST_POOL=1`.
+
+### 21.4 Canonical compose set
+
+`docker compose -f docker-compose.yml -f compose.override.yml -f docker-compose.egress.yml …`.
+The guard lives in the egress overlay only; the override carries the app `env_file`,
+loopback ports and resource limits.
+
+### 21.5 Databases
+
+Seven carry `rsi_lessons`: `artex`, `artex_db`, `artex_server`, `artex_agent`, `artex2_agent`, `artex2_server`, `artex_absent_probe`. `artex2` does not. Migrations are verified on all seven that carry the table; a migration touching `rsi_*` must be applied to all seven. `artex2` is the only out-of-scope database.
+
+### 21.11 Guard healthcheck
+
+The guard has no healthcheck and `UPSTREAM_DNS` is empty. It cannot be `depends_on: service_healthy`, and a dead guard is invisible until egress is tested. Combined with 21.2, guard death is silent and fail-open.
