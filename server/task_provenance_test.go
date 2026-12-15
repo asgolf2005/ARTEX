@@ -8,12 +8,14 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"testing"
+
+	"github.com/Autumn-27/artex/db"
 )
 
 func TestTaskProvenanceValidationAndSurfaces(t *testing.T) {
 	m, err := NewManager(t.TempDir(), "")
 	if err != nil {
-		t.Fatal(err)
+		db.SkipPGUnavailable(t, err)
 	}
 	defer m.Close()
 	ctx, cancel := context.WithCancel(context.Background())

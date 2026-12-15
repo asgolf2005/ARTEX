@@ -37,7 +37,7 @@ verify() {
   local expected=$1 status=0
   shift
   : > steps
-  bash scripts/verify.sh "$@" > log 2>&1 || status=$?
+  bash scripts/verify.sh --no-pg "$@" > log 2>&1 || status=$?
   if [ "$status" -ne "$expected" ]; then
     cat log >&2
     echo "Expected exit $expected for $*, got $status" >&2

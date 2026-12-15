@@ -9,6 +9,7 @@
 #   --go-only    run only the Go checks
 #   --web-only   run only the web checks
 #   --keep-going continue after a failed step and report every failure at the end
+#   --no-pg      allow a run with no PostgreSQL env (PG tests then skip)
 #   -h, --help   show this help
 #
 # The default checks gofmt, Go modules, build, vet, tests, web type-check and web
@@ -21,6 +22,7 @@ usage() { sed -n '2,15p' scripts/verify.sh | sed 's/^# \?//'; }
 FULL=0
 SECURITY=0
 GO_ONLY=0
+NO_PG=0
 WEB_ONLY=0
 KEEP_GOING=0
 while [ $# -gt 0 ]; do
@@ -30,6 +32,7 @@ while [ $# -gt 0 ]; do
     --go-only) GO_ONLY=1; shift ;;
     --web-only) WEB_ONLY=1; shift ;;
     --keep-going) KEEP_GOING=1; shift ;;
+    --no-pg) NO_PG=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -96,8 +99,9 @@ if want_go; then
     exit 1
   fi
 
-  if [ -z "${ARTEX_PG_DSN:-}" ]; then
-    printf 'note: ARTEX_PG_DSN is unset; PostgreSQL-dependent tests will skip themselves\n'
+  if [ "$NO_PG" -eq 0 ] && [ -z "${ARTEX_PG_DSN:-}" ] && [ -z "${ARTEX_PG_HOST:-}" ]; then
+    printf 'ARTEX_PG_DSN or ARTEX_PG_HOST is required (export parts, or pass --no-pg to skip PG tests)\n' >&2
+    exit 1
   fi
 
   check_gofmt() {
