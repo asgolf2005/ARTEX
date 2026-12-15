@@ -121,6 +121,12 @@ func DSN() (dsn, source string, err error) {
 func SuffixTestDatabase(suffix string) {
 	v := strings.TrimSpace(os.Getenv("ARTEX_PG_DSN"))
 	if v == "" {
+		// Parts-based config: suffix the database name in place. Without this
+		// every test package shares one database and the per-package advisory
+		// lock has nothing to separate.
+		if name := strings.TrimSpace(os.Getenv("ARTEX_PG_DBNAME")); name != "" {
+			os.Setenv("ARTEX_PG_DBNAME", name+"_"+suffix)
+		}
 		return
 	}
 	u, err := url.Parse(v)

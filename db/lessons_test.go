@@ -1511,6 +1511,9 @@ func TestReconfirmingFindingPreservesWithdrawalHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	fid := rec.FindingID
+	if err := d.SetFindingVerification(fid, VerificationVerified, 3, "test"); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		_, _ = d.Exec(`DELETE FROM rsi_lessons WHERE id IN (SELECT lesson_id FROM rsi_lesson_evidence WHERE source_kind='finding' AND source_id=$1)`, fid)
 	})
@@ -1606,6 +1609,9 @@ func TestLessonExtractionFailureRollsBackStatusAndRetest(t *testing.T) {
 		t.Fatal(err)
 	}
 	fid := rec.FindingID
+	if err := d.SetFindingVerification(fid, VerificationVerified, 3, "test"); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		_, _ = d.Exec(`DELETE FROM rsi_lessons WHERE id IN (SELECT lesson_id FROM rsi_lesson_evidence WHERE source_kind='finding' AND source_id=$1)`, fid)
 	})

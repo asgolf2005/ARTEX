@@ -49,7 +49,7 @@ func TestMain(m *testing.M) {
 	// Fixed test key via env: NewManager's InitSecrets then writes no key file.
 	// Not in the sealed-environment helper process (envseal_linux_test.go): it must see
 	// the empty ARTEX_SECRET_KEY the parent test set.
-	if os.Getenv("ARTEX_SEAL_TEST_HELPER") != "1" {
+	if os.Getenv("ARTEX_SEAL_TEST_HELPER") != "1" && os.Getenv("ARTEX_SECRET_KEY") == "" {
 		os.Setenv("ARTEX_SECRET_KEY", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
 	}
 	dsn, _, err := db.DSN()

@@ -13,6 +13,7 @@ import (
 // A child process spawned after startup must not see the startup secrets, while
 // other variables still pass through.
 func TestScrubSecretEnvHidesSecretsFromChildren(t *testing.T) {
+	preserveSecretEnv(t)
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no sh in PATH")
@@ -40,10 +41,7 @@ func TestScrubSecretEnvHidesSecretsFromChildren(t *testing.T) {
 }
 
 func TestScrubSecretEnvClearsBedrockGatewayCredentials(t *testing.T) {
-	// Preserve every startup secret that ScrubSecretEnv may unset for later tests.
-	for _, k := range secretEnv {
-		t.Setenv(k, os.Getenv(k))
-	}
+	preserveSecretEnv(t)
 	// Set these independently of secretEnv so the test catches missing entries.
 	t.Setenv("ARTEX_LLM_API_KEY", "synthetic-gateway-token")
 	t.Setenv("ARTEX_LLM_CUSTOM_HEADERS", "X-Example-Secret: synthetic-header-value")
@@ -61,6 +59,7 @@ func TestScrubSecretEnvClearsBedrockGatewayCredentials(t *testing.T) {
 // ...Option and never called them, so the binary kept the secrets in the
 // environment while the unit test above still passed.
 func TestNewAppliesSecretScrubOption(t *testing.T) {
+	preserveSecretEnv(t)
 	// t.Setenv restores both after the test: the scrub unsets them for the rest
 	// of this process, and later tests still need the DSN.
 	if dsn := os.Getenv("ARTEX_PG_DSN"); dsn != "" {
@@ -89,6 +88,7 @@ func TestNewAppliesSecretScrubOption(t *testing.T) {
 // scrubbed and sealed like the keys, and a child spawned after the scrub sees
 // neither, while agent.FromEnv still read them before it.
 func TestSecretEnvCoversCredentialURLs(t *testing.T) {
+	preserveSecretEnv(t)
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no sh in PATH")
@@ -119,5 +119,14 @@ func TestSecretEnvCoversCredentialURLs(t *testing.T) {
 	}
 	if strings.Contains(string(out), "proxypass") || strings.Contains(string(out), "apipass") {
 		t.Fatalf("a child process still sees the proxy or endpoint credentials:\n%s", out)
+	}
+}
+
+// preserveSecretEnv snapshots every secret name into t.Setenv so a New with
+// WithSecretScrub (which unsets them) restores them for the tests that follow.
+func preserveSecretEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range secretEnv {
+		t.Setenv(k, os.Getenv(k))
 	}
 }

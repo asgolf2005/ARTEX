@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -82,7 +81,11 @@ func pgPrincipalFixture(t *testing.T) *principalFixture {
 	}
 	// A closed pool: every session read fails with a real driver error.
 	f.breakStore = func(t *testing.T) func() {
-		closed, err := db.Open(strings.TrimSpace(os.Getenv("ARTEX_PG_DSN")))
+		dsn, _, err := db.DSN()
+		if err != nil {
+			t.Fatal(err)
+		}
+		closed, err := db.Open(dsn)
 		if err != nil {
 			t.Fatal(err)
 		}

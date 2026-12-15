@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"encoding/base64"
 	"os"
 	"testing"
 
@@ -28,7 +29,13 @@ func TestMain(m *testing.M) {
 	// contending on shared tables and the advisory lock below stops
 	// serializing go test ./... across packages.
 	SuffixTestDatabase("db")
-	box, _ := newSecretBox(testSecretKey)
+	key := testSecretKey
+	if v := os.Getenv("ARTEX_SECRET_KEY"); v != "" {
+		if raw, err := base64.StdEncoding.DecodeString(v); err == nil && len(raw) == 32 {
+			key = raw
+		}
+	}
+	box, _ := newSecretBox(key)
 	activeSecretBox.Store(box)
 	dsn, _, err := DSN()
 	if err != nil {

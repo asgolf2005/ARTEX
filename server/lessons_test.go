@@ -43,10 +43,10 @@ func TestTaskLessonsExtractionAndIdempotency(t *testing.T) {
 	defer func() { _, _ = m.pg.Exec(`DELETE FROM rsi_lessons`) }()
 
 	if _, err := m.pg.Exec(`
-INSERT INTO findings(task_id,vulnclass,name,summary,severity,status) VALUES
- ($1,'xss','Reflected XSS','reflected in search','high','confirmed'),
- ($1,'ssrf','Webhook SSRF','webhook fetch','high','false_positive'),
- ($1,'idor','Invoice IDOR','invoice read','medium','confirmed')`, taskID); err != nil {
+INSERT INTO findings(task_id,vulnclass,name,summary,severity,status,verification_status,poe_level) VALUES
+ ($1,'xss','Reflected XSS','reflected in search','high','confirmed','verified',3),
+ ($1,'ssrf','Webhook SSRF','webhook fetch','high','false_positive','verified',3),
+ ($1,'idor','Invoice IDOR','invoice read','medium','confirmed','verified',3)`, taskID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.pg.Exec(`
@@ -146,8 +146,8 @@ func TestTerminalStatusExtractsLessons(t *testing.T) {
 		_ = m.pg.DeleteTask(taskID)
 	}()
 	if _, err := m.pg.Exec(`
-INSERT INTO findings(task_id,vulnclass,name,summary,severity,status)
-VALUES ($1,'xss','Reflected XSS','reflected in search','high','confirmed')`, taskID); err != nil {
+INSERT INTO findings(task_id,vulnclass,name,summary,severity,status,verification_status,poe_level)
+VALUES ($1,'xss','Reflected XSS','reflected in search','high','confirmed','verified',3)`, taskID); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.SetTaskStatus(task.ID, "done"); err != nil {

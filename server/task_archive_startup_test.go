@@ -59,6 +59,7 @@ func TestArchiveStoreLoadsCredentialsBeforeSecretScrub(t *testing.T) {
 	defer m.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // Exercise real startup without leaving archive/scheduler workers alive.
+	preserveSecretEnv(t)
 	s := New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir(), WithSecretScrub())
 	s.archiveWG.Wait()
 	if s.archiveStoreErr != nil || s.archiveStore == nil {
@@ -139,6 +140,7 @@ func TestReview318AmbientAWSCredentialsScrubbedAfterArchiveInit(t *testing.T) {
 	defer m.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // Exercise real startup without leaving archive/scheduler workers alive.
+	preserveSecretEnv(t)
 	s := New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir(), WithSecretScrub())
 	s.archiveWG.Wait()
 	if s.archiveStoreErr != nil || s.archiveStore == nil {

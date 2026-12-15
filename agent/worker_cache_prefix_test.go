@@ -228,14 +228,13 @@ func TestWorkerExecuteCachePrefixEndToEnd(t *testing.T) {
 	}
 
 	// 1. Flag explicitly OFF: legacy segments and boundary. With a global deferred
-	// tool block, deferredSystem emits [sysText, deferredBlock] with boundary=2,
-	// and norma's UntrustedOutputBoundary (on by default) appends its fixed note as
-	// System[2], giving len=3 and boundary=2.
+	// tool block, deferredSystem emits [sysText, deferredBlock] with boundary=2.
+	// The untrusted note is added later at provider dispatch, not in System.
 	t.Setenv(CachePrefixEnv, "0")
 	req1Off := runWorker(intent1, "")
 	req2Off := runWorker(intent2, "")
-	if req1Off.DynamicBoundary != 2 || len(req1Off.System) != 3 {
-		t.Fatalf("flag off worker 1: boundary=%d len=%d, want 2/3", req1Off.DynamicBoundary, len(req1Off.System))
+	if req1Off.DynamicBoundary != 2 || len(req1Off.System) != 2 {
+		t.Fatalf("flag off worker 1: boundary=%d len=%d, want 2/2", req1Off.DynamicBoundary, len(req1Off.System))
 	}
 	if req1Off.System[0] == req2Off.System[0] {
 		t.Fatalf("expected flag-off worker system[0] to differ because runDir/intent are inside it")
@@ -243,17 +242,14 @@ func TestWorkerExecuteCachePrefixEndToEnd(t *testing.T) {
 
 	// 2. Flag ON (default when unset): static prefix identical across sibling workers, dynamic differs,
 	// visible text byte-identical, tools unchanged, deferred block inside dynamic,
-	// norma's appended untrusted-output note preserved as System[2].
+	// The untrusted note is added at dispatch, so System stays at len=2.
 	t.Setenv(CachePrefixEnv, "")
 	req1On := runWorker(intent1, "")
 	req2On := runWorker(intent2, "")
 
-	if req1On.DynamicBoundary != 1 || req2On.DynamicBoundary != 1 || len(req1On.System) != 3 || len(req2On.System) != 3 {
-		t.Fatalf("flag on shape: w1=(%d,%d) w2=(%d,%d), want (1,3)",
+	if req1On.DynamicBoundary != 1 || req2On.DynamicBoundary != 1 || len(req1On.System) != 2 || len(req2On.System) != 2 {
+		t.Fatalf("flag on shape: w1=(%d,%d) w2=(%d,%d), want (1,2)",
 			req1On.DynamicBoundary, len(req1On.System), req2On.DynamicBoundary, len(req2On.System))
-	}
-	if req1On.System[2] != req1Off.System[2] || req2On.System[2] != req2Off.System[2] {
-		t.Fatalf("norma untrusted-output note segment changed under ARTEX_CACHE_PREFIX=1")
 	}
 	if req1On.System[0] != req2On.System[0] {
 		t.Fatalf("flag on static prefix differs between sibling workers")

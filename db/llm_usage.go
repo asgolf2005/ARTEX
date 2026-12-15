@@ -193,8 +193,8 @@ SELECT COALESCE(u.profile_name,'') AS profile_name, COUNT(*) AS calls,
          + COALESCE(SUM(u.output_tokens * COALESCE(u.price_output_per_m, p.price_output_per_m, 0)),0)/1e6
          + COALESCE(SUM(u.cache_read * COALESCE(p.price_cache_read_per_m, 0)),0)/1e6
          + COALESCE(SUM(u.cache_write * COALESCE(p.price_cache_write_per_m, 0)),0)/1e6 AS cost,
-       bool_or(COALESCE(u.price_input_per_m, p.price_input_per_m) IS NOT NULL
-               OR COALESCE(u.price_output_per_m, p.price_output_per_m) IS NOT NULL
+       bool_or(COALESCE(u.price_input_per_m, p.price_input_per_m, 0) <> 0
+               OR COALESCE(u.price_output_per_m, p.price_output_per_m, 0) <> 0
                OR COALESCE(p.price_cache_read_per_m, 0) <> 0
                OR COALESCE(p.price_cache_write_per_m, 0) <> 0) AS priced
 FROM llm_usage u
@@ -225,7 +225,7 @@ ORDER BY SUM(u.input_tokens) + SUM(u.output_tokens) DESC`)
 			current.CacheReadTokens += cold.CacheReadTokens
 			current.CacheWriteTokens += cold.CacheWriteTokens
 			current.Cost += cold.Cost
-			current.Priced = current.Priced || cold.Priced
+			current.Priced = current.Priced && cold.Priced // archives carry no snapshot cost; recompute the merged bucket live
 			byName[cold.ProfileName] = current
 		}
 	}
@@ -392,11 +392,43 @@ func ParseExpID(s string) int64 {
 // matching profile wins, and duplicate names are a configuration error the
 // operator sees as a weird number, not a crash.
 func applyCostEur(d *DB, out []profileUsageBucket) error {
+	rows, err := d.Query(`SELECT name, COALESCE(price_input_per_m,0), COALESCE(price_output_per_m,0), COALESCE(price_cache_read_per_m,0), COALESCE(price_cache_write_per_m,0) FROM llm_profiles`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type prices struct{ in, outp, cr, cw float64 }
+	byName := map[string]prices{}
+	seen := map[string]bool{}
+	for rows.Next() {
+		var n string
+		var pr prices
+		if err := rows.Scan(&n, &pr.in, &pr.outp, &pr.cr, &pr.cw); err != nil {
+			return err
+		}
+		if !seen[n] {
+			byName[n] = pr
+			seen[n] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	for i := range out {
-		if !out[i].Priced {
+		if out[i].Priced {
+			// SQL already summed the per-row snapshots (NULL falls back in SQL).
+			c := out[i].Cost
+			out[i].CostEur = &c
 			continue
 		}
-		c := out[i].Cost
+		// Buckets without snapshot pricing: manual/test buckets and archives.
+		pr, ok := byName[out[i].ProfileName]
+		if !ok || (pr.in == 0 && pr.outp == 0 && pr.cr == 0 && pr.cw == 0) {
+			continue
+		}
+		fresh := out[i].freshInput()
+		c := float64(fresh)/1e6*pr.in + float64(out[i].OutputTokens)/1e6*pr.outp +
+			float64(out[i].CacheReadTokens)/1e6*pr.cr + float64(out[i].CacheWriteTokens)/1e6*pr.cw
 		out[i].CostEur = &c
 	}
 	return nil
