@@ -29,7 +29,9 @@ run_case() (
   label="$1" goos="$2" custom_name="$3"
   fixture="$tmp/$label"
   mkdir -p "$fixture"/{skills,wordlists,server/webui/dist}
+  mkdir -p "$fixture/scripts"
   cp "$repo/build.sh" "$repo/start.sh" "$repo/start.bat" "$repo/config.example.json" "$fixture/"
+  cp "$repo/scripts/zip" "$fixture/scripts/"
   printf 'fixture\n' > "$fixture/skills/fixture.txt"
   printf 'fixture\n' > "$fixture/wordlists/fixture.txt"
   cd "$fixture"

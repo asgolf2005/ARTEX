@@ -54,7 +54,7 @@ agent:
 	@echo "gate: ./scripts/verify.sh (make check is weaker; TestMains supply a key)"
 	@echo "PG: $${ARTEX_PG_HOST:-unset} db=$${ARTEX_PG_DBNAME:-unset} (eval \$$(make print-pg-env))"
 	@echo "key: $$(ls -l keys/secret.key 2>/dev/null | awk '{print $$1}') (0600 by design)"
-	@echo "guard: $$(docker ps --filter name=egress-guard --format '{{.Status}}' 2>/dev/null | head -1)"
+	@echo "guard rules: $$(docker exec artex-egress-guard-1 iptables -S DOCKER-USER 2>/dev/null | grep -c ARTEX-EGRESS)"
 	@docker exec artex-postgres-1 psql -U artex -d artex -Atc "select 'ledger='||coalesce(max(version::int),0) from schema_migrations" 2>/dev/null || true
 	@echo "dbs: artex artex_db artex_server artex_agent artex2_agent artex2_server artex_absent_probe (artex2 has no rsi_lessons)"
 

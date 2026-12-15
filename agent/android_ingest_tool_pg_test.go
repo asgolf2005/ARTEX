@@ -61,6 +61,7 @@ func TestIngestAndroidSurfacePG(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM assets WHERE $1 = ANY(task_ids)`, task.ID) })
 	as := d.Assets()
 	if _, err := as.AddOperatorScope(task.ID, "app", "com.example.lab", "authorized APK package"); err != nil {
 		t.Fatal(err)

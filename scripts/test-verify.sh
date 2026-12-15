@@ -84,4 +84,11 @@ printf '#!/usr/bin/env bash\nexit 2\n' > bin/gofmt
 chmod +x bin/go bin/git bin/gofmt
 verify 1 --go-only
 grep -Fq 'FAILED: gofmt' log
-echo 'ok: web CI parity, failure reporting and gofmt error handling'
+# The PG gate must fail, and say why, when neither form is exported and --no-pg is absent.
+: > steps
+if env -u ARTEX_PG_HOST -u ARTEX_PG_DSN bash scripts/verify.sh --go-only > log 2>&1; then
+  echo "expected failure with no PG env" >&2; exit 1
+fi
+grep -Fq 'ARTEX_PG_DSN or ARTEX_PG_HOST is required' log
+echo 'ok: unset PG fails without --no-pg'
+echo 'ok: web CI parity, failure reporting and gofmt error handling' 

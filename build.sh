@@ -183,7 +183,7 @@ package_binary() {
   package_root="${ARTEX_PACKAGE_DIR}/${package_name}"
   archive="${ARTEX_PACKAGE_DIR}/${package_name}.zip"
 
-  command -v zip >/dev/null 2>&1 || PATH="$PWD/scripts:$PATH"
+  command -v zip >/dev/null 2>&1 || PATH="$(cd "$(dirname "$0")" && pwd)/scripts:$PATH"
   rm -rf "$package_root" "$archive"
   mkdir -p "$package_root"
   # ARTEX_OUTPUT controls the build path, but the launchers use a fixed name.
