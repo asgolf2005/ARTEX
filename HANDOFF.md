@@ -454,3 +454,6 @@ Pre-existing, nobody's fault: key 0600 with `ARTEX_SECRET_KEY` commented out; `v
 
 Open: guard rule audit (one rule in DOCKER-USER). Packaging-in-gate scope question.
 - CI push trigger: `push: branches: [main]` present and correct on main, workflow `active`, `actions/permissions` enabled/all, `yaml-ok`, dispatch fires. All-time run histogram on the fork is `{"workflow_dispatch": 1}` — zero push and zero pull_request runs ever, so not a regression and no CI baseline exists. Decision: `make ci` dispatches `ci.yml` after each push, verifying the run's headSha matches the pushed sha; local gate stays authoritative for speed.
+- Cost model absent: llm_profiles prices were 0.000000 with priced_at NULL, the ceiling sums tokens/turns not cost, 16% of llm_usage rows carry no task_id. Every USD report computed $0.00. `0 ≠ NULL` — `filter (where price is null)` misses zeroed prices.
+- Retries are bounded (3/2/2, exponential); 48 errors in 3,847 calls. Not the leak.
+- llm_usage has no attempt column; retry cost is unobservable. Not the leak, so not yet worth a column.
