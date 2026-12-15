@@ -6,7 +6,7 @@ PG_PW = $(shell grep '^POSTGRES_PASSWORD=' .env 2>/dev/null | cut -d= -f2-)
 PG_IP = $(shell docker inspect artex-postgres-1 --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null)
 PGENV = ARTEX_PG_HOST=$(PG_IP) ARTEX_PG_PORT=5432 ARTEX_PG_USER=artex ARTEX_PG_PASSWORD='$(PG_PW)' ARTEX_PG_DBNAME=artex ARTEX_PG_SSLMODE=disable
 
-.PHONY: check-agents handoff-packages check-handoff-packages check-handoff-base check-dsn check-tests check bootstrap agent print-pg-env
+.PHONY: ci check-agents handoff-packages check-handoff-packages check-handoff-base check-dsn check-tests check bootstrap agent print-pg-env
 
 handoff-packages:
 	@go list ./... | sed 's#^$(MODULE)/##' | sort | while IFS= read -r p; do \
@@ -15,6 +15,14 @@ handoff-packages:
 			*) printf '%s\n' "$$p" ;; \
 		esac; \
 	done
+
+ci:
+	@sha=$$(git rev-parse HEAD); \
+	gh workflow run ci.yml --repo asgolf2005/ARTEX --ref main; \
+	sleep 25; \
+	gh run list --repo asgolf2005/ARTEX --workflow ci.yml --limit 3 --json headSha,status,conclusion \
+	  --jq --arg s "$$sha" '.[] | select(.headSha==$$s) | "\(.headSha[0:8]) \(.status)"' \
+	  | grep . || { echo "no run for $$sha — dispatch landed on a different sha"; exit 1; }
 
 check-agents:
 	@test -f AGENTS.md || { echo "AGENTS.md missing"; exit 1; }

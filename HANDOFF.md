@@ -453,3 +453,4 @@ Pre-existing, nobody's fault: key 0600 with `ARTEX_SECRET_KEY` commented out; `v
 - `AGENTS.md` and this section are fork-local.
 
 Open: guard rule audit (one rule in DOCKER-USER). Packaging-in-gate scope question.
+- CI push trigger: `push: branches: [main]` present and correct on main, workflow `active`, `actions/permissions` enabled/all, `yaml-ok`, dispatch fires. All-time run histogram on the fork is `{"workflow_dispatch": 1}` — zero push and zero pull_request runs ever, so not a regression and no CI baseline exists. Decision: `make ci` dispatches `ci.yml` after each push, verifying the run's headSha matches the pushed sha; local gate stays authoritative for speed.

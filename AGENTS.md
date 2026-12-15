@@ -6,8 +6,8 @@ State: `make agent`. Gate: `./scripts/verify.sh` before commit. Env: `eval "$(ma
 ## Green lies here — check before trusting a pass
 - `verify.sh` with no PG env used to pass silently. It now fails unless `--no-pg`, and `--no-pg` is a real skip, not a pass. Upstream documents the skip as expected; this is a deliberate divergence.
 - `make check` is weaker than `verify.sh`: its TestMains supply their own key, so key breakage hides.
-- CI does not run on push to fork main. A local green is unverified until a run exists.
-- The egress guard is fail-open. `make agent` prints the rule count; zero means unprotected.
+- CI does not run on push to fork main (never has; zero push runs in history). After each push: `make ci`. A local green is unverified until that run exists.
+- The egress guard is fail-open. `make agent` prints the rule count; zero means unprotected. One jump rule is correct — the ARTEX-EGRESS chain carries the policy.
 
 ## Rules, with the reason attached
 - One mechanism per job. `GO_PKGS` and `data/go.mod` did the same job and could diverge. grep first; supersede means delete in the same commit.
