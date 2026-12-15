@@ -6,7 +6,7 @@ PG_PW = $(shell grep '^POSTGRES_PASSWORD=' .env 2>/dev/null | cut -d= -f2-)
 PG_IP = $(shell docker inspect artex-postgres-1 --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null)
 PGENV = ARTEX_PG_HOST=$(PG_IP) ARTEX_PG_PORT=5432 ARTEX_PG_USER=artex ARTEX_PG_PASSWORD='$(PG_PW)' ARTEX_PG_DBNAME=artex ARTEX_PG_SSLMODE=disable
 
-.PHONY: handoff-packages check-handoff-packages check-handoff-base check-dsn check-tests check bootstrap
+.PHONY: handoff-packages check-handoff-packages check-handoff-base check-dsn check-tests check bootstrap agent print-pg-env
 
 handoff-packages:
 	@go list ./... | sed 's#^$(MODULE)/##' | sort | while IFS= read -r p; do \
@@ -44,6 +44,19 @@ check-handoff-base:
 	 git merge-base --is-ancestor "$$base" HEAD || \
 	   { echo "work base $$base is not an ancestor of HEAD"; exit 1; }; \
 	 echo "base ok"
+
+print-pg-env:
+	@echo "export ARTEX_PG_HOST=$(PG_IP) ARTEX_PG_PORT=5432 ARTEX_PG_USER=artex ARTEX_PG_PASSWORD='$(PG_PW)' ARTEX_PG_DBNAME=artex ARTEX_PG_SSLMODE=disable"
+
+agent:
+	@echo "HEAD: $$(git rev-parse --short HEAD) origin: $$(git rev-parse --short origin/main)"
+	@echo "compose: docker-compose.yml + compose.override.yml + docker-compose.egress.yml"
+	@echo "gate: ./scripts/verify.sh (make check is weaker; TestMains supply a key)"
+	@echo "PG: $${ARTEX_PG_HOST:-unset} db=$${ARTEX_PG_DBNAME:-unset} (eval \$$(make print-pg-env))"
+	@echo "key: $$(ls -l keys/secret.key 2>/dev/null | awk '{print $$1}') (0600 by design)"
+	@echo "guard: $$(docker ps --filter name=egress-guard --format '{{.Status}}' 2>/dev/null | head -1)"
+	@docker exec artex-postgres-1 psql -U artex -d artex -Atc "select 'ledger='||coalesce(max(version::int),0) from schema_migrations" 2>/dev/null || true
+	@echo "dbs: artex artex_db artex_server artex_agent artex2_agent artex2_server artex_absent_probe (artex2 has no rsi_lessons)"
 
 check: check-handoff-packages check-handoff-base check-dsn check-tests
 
