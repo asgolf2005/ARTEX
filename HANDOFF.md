@@ -436,3 +436,20 @@ Seven carry `rsi_lessons`: `artex`, `artex_db`, `artex_server`, `artex_agent`, `
 ### 21.11 Guard healthcheck
 
 The guard has no healthcheck and `UPSTREAM_DNS` is empty. It cannot be `depends_on: service_healthy`, and a dead guard is invisible until egress is tested. Combined with 21.2, guard death is silent and fail-open.
+
+## 22. 2026-12-15 — what went wrong
+
+Two classes, same shape: a condition a no-op satisfies, and a green that means less than it looks.
+
+Design errors (mine): H2b's pass condition was satisfiable without touching the guard; cross-refs to §21.6–21.10 that did not exist; URL-encoded DSN instead of parts; `chmod o+rx data` kept after `data/go.mod` superseded it; `chmod 0640` on the key as "the fix" when it reverts on restart; `$PWD/scripts` fallback that breaks from a foreign cwd.
+
+Execution errors (agent): `ls -d */` instead of asking which dirs hold Go files; shim placed in `go/bin`, outside the repo; `DELETE 2` instead of `t.Cleanup`; `--no-pg` added to `test-verify.sh` without covering the branch it added.
+
+Pre-existing, nobody's fault: key 0600 with `ARTEX_SECRET_KEY` commented out; `verify.sh` silently skipping PG tests; `make check` and `verify.sh` disagreeing on key handling; no `zip` and sudo rejected; CI not triggering on push; `TestIngestAndroidSurfacePG` accumulating rows.
+
+### Deliberate divergences from upstream — do not "fix" these back
+- Unset PG env is a hard failure unless `--no-pg`. Upstream documents the skip as expected.
+- `scripts/zip` shim exists because this host has no `zip` and sudo is rejected. `build.sh` falls back to it.
+- `AGENTS.md` and this section are fork-local.
+
+Open: guard rule audit (one rule in DOCKER-USER). Packaging-in-gate scope question.

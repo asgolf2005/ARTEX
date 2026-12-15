@@ -1,15 +1,21 @@
 # Agent rules
 
-Read HANDOFF.md §21 before any compose, DB or data/ command.
+Read HANDOFF.md §21 before any compose, DB or data/ command. §22 is what went wrong on 2026-12-15.
 State: `make agent`. Gate: `./scripts/verify.sh` before commit. Env: `eval "$(make print-pg-env)"`.
-`make check` is weaker — its TestMains supply their own key.
 
-- Compose set is always: -f docker-compose.yml -f compose.override.yml -f docker-compose.egress.yml
-- Egress guard is fail-open. Check: docker exec artex-egress-guard-1 iptables -S DOCKER-USER
-- Seven DBs carry rsi_lessons: artex artex_db artex_server artex_agent artex2_agent artex2_server artex_absent_probe. artex2 does not.
-- data/ is root-owned runtime state; data/go.mod is the mechanism that makes `go list ./...` skip it. `chmod o+rx data` is folklore.
-- keys/secret.key is 0600 by design and rewritten on restart. Tests are self-keying; do not chmod it.
-- One mechanism per job. grep before adding. Supersede = delete, same commit.
-- stderr non-empty is a failure. A gate that passes with the mutation present is broken.
-- Never `docker compose down`. Never edit server/config.json or verify.sh in the same commit as a fix.
+## Green lies here — check before trusting a pass
+- `verify.sh` with no PG env used to pass silently. It now fails unless `--no-pg`, and `--no-pg` is a real skip, not a pass. Upstream documents the skip as expected; this is a deliberate divergence.
+- `make check` is weaker than `verify.sh`: its TestMains supply their own key, so key breakage hides.
+- CI does not run on push to fork main. A local green is unverified until a run exists.
+- The egress guard is fail-open. `make agent` prints the rule count; zero means unprotected.
+
+## Rules, with the reason attached
+- One mechanism per job. `GO_PKGS` and `data/go.mod` did the same job and could diverge. grep first; supersede means delete in the same commit.
+- A gate that passes with the mutation present is broken. Fix the gate, not the pass condition. (H2b passed on a file it never touched.)
+- stderr non-empty is a failure. Five `matched no packages` warnings sat in gate output for three runs.
+- Do not chmod `keys/secret.key`. 0600 is by design and the server rewrites it on restart; tests are self-keying.
+- `chmod o+rx data` is folklore. `data/go.mod` is the mechanism.
+- `ARTEX_PG_PASSWORD` is removed from the environment at startup by design. Tests that need it must snapshot it.
+- Never `docker compose down`. Never edit `server/config.json` or `verify.sh` in the same commit as a fix.
 - Ambiguous gate: stop and ask, do not pick the passing reading.
+- Commit per phase, not per gate. Five files in one `test:` commit hid a build change beside a fixture cleanup.

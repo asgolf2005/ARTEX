@@ -6,7 +6,7 @@ PG_PW = $(shell grep '^POSTGRES_PASSWORD=' .env 2>/dev/null | cut -d= -f2-)
 PG_IP = $(shell docker inspect artex-postgres-1 --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null)
 PGENV = ARTEX_PG_HOST=$(PG_IP) ARTEX_PG_PORT=5432 ARTEX_PG_USER=artex ARTEX_PG_PASSWORD='$(PG_PW)' ARTEX_PG_DBNAME=artex ARTEX_PG_SSLMODE=disable
 
-.PHONY: handoff-packages check-handoff-packages check-handoff-base check-dsn check-tests check bootstrap agent print-pg-env
+.PHONY: check-agents handoff-packages check-handoff-packages check-handoff-base check-dsn check-tests check bootstrap agent print-pg-env
 
 handoff-packages:
 	@go list ./... | sed 's#^$(MODULE)/##' | sort | while IFS= read -r p; do \
@@ -15,6 +15,13 @@ handoff-packages:
 			*) printf '%s\n' "$$p" ;; \
 		esac; \
 	done
+
+check-agents:
+	@test -f AGENTS.md || { echo "AGENTS.md missing"; exit 1; }
+	@grep -q '§21' AGENTS.md && grep -qE '^#+ 21' HANDOFF.md || { echo "AGENTS.md/HANDOFF §21 out of sync"; exit 1; }
+	@grep -q '§22' AGENTS.md && grep -qE '^#+ 22' HANDOFF.md || { echo "AGENTS.md/HANDOFF §22 out of sync"; exit 1; }
+	@test -x scripts/verify.sh || { echo "scripts/verify.sh missing or not executable"; exit 1; }
+	@make -n agent >/dev/null && make -n print-pg-env >/dev/null || { echo "make agent/print-pg-env broken"; exit 1; }
 
 check-handoff-packages:
 	@blk=$$(mktemp); live=$$(mktemp); \
@@ -58,7 +65,7 @@ agent:
 	@docker exec artex-postgres-1 psql -U artex -d artex -Atc "select 'ledger='||coalesce(max(version::int),0) from schema_migrations" 2>/dev/null || true
 	@echo "dbs: artex artex_db artex_server artex_agent artex2_agent artex2_server artex_absent_probe (artex2 has no rsi_lessons)"
 
-check: check-handoff-packages check-handoff-base check-dsn check-tests
+check: check-agents check-handoff-packages check-handoff-base check-dsn check-tests
 
 bootstrap:
 	sudo chown -R $$USER data && chmod -R u+rwX data
