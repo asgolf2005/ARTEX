@@ -19,10 +19,13 @@ handoff-packages:
 ci:
 	@sha=$$(git rev-parse HEAD); \
 	gh workflow run ci.yml --repo asgolf2005/ARTEX --ref main; \
-	sleep 25; \
-	gh run list --repo asgolf2005/ARTEX --workflow ci.yml --limit 3 --json headSha,status,conclusion \
-	  --jq --arg s "$$sha" '.[] | select(.headSha==$$s) | "\(.headSha[0:8]) \(.status)"' \
-	  | grep . || { echo "no run for $$sha — dispatch landed on a different sha"; exit 1; }
+	for i in 1 2 3 4 5 6; do \
+	  sleep 5; \
+	  out=$$(gh run list --repo asgolf2005/ARTEX --workflow ci.yml --commit "$$sha" --limit 1 \
+	    --json headSha,status --jq '.[] | "\(.headSha[0:8]) \(.status)"'); \
+	  [ -n "$$out" ] && { echo "$$out"; exit 0; }; \
+	done; \
+	echo "no run for $$sha — dispatch landed on a different sha"; exit 1
 
 check-agents:
 	@test -f AGENTS.md || { echo "AGENTS.md missing"; exit 1; }
