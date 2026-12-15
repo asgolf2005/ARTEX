@@ -27,8 +27,16 @@ import (
 const Unlimited int64 = math.MaxInt64
 
 const (
-	BudgetMarginPercent          = 5      // wrap-up reserve = max(5% of the task budget, floor)
-	BudgetMarginMinTokens        = 20_000 // token floor of the reserve
+	BudgetMarginPercent   = 5      // wrap-up reserve = max(5% of the task budget, floor)
+	BudgetMarginMinTokens = 20_000 // token floor of the reserve
+
+	// Weighted units, not flat tokens: output costs ~12.4x input and a cache
+	// read ~0.24x, so a flat count under-penalises output (65% of the bill) and
+	// over-penalises cheap re-reads.
+	BudgetWeightInput            = 100
+	BudgetWeightCacheRead        = 24
+	BudgetWeightCacheWrite       = 100
+	BudgetWeightOutput           = 1240
 	BudgetMarginMinTurns         = 2      // turn floor of the reserve
 	DefaultWorkerEstimateTokens  = 50_000 // one worker run, until a worker of this task finished
 	DefaultWorkerEstimateTurns   = 10
@@ -87,7 +95,10 @@ func WrapupMargin(task Budget) Budget {
 }
 
 func addUsage(s Spend, u llm.Usage) Spend {
-	return Spend{s.Tokens + int64(u.InputTokens+u.OutputTokens), s.Turns + 1}
+	// InputTokens already includes the cache buckets, so they stay at input
+	// weight here; only output is re-weighted (12.4x input).
+	units := (int64(u.InputTokens)*BudgetWeightInput + int64(u.OutputTokens)*BudgetWeightOutput) / 100
+	return Spend{s.Tokens + units, s.Turns + 1}
 }
 
 // BudgetsFromEnv reads ARTEX_TASK_BUDGET_{TOKENS,TURNS} and

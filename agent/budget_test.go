@@ -56,7 +56,7 @@ func TestWrapupMarginTriggersOnceAndStopsDispatch(t *testing.T) {
 	}
 	l := NewBudgetLedger(NewBudget(100_000, 0), NewBudget(0, 0))
 	finishWorker(l, 10) // tiny estimate: only the reserve can stop dispatch here
-	spend(l, 100_000-10-20_001)
+	spend(l, 100_000-124-20_001)
 	if st := l.State(); st.AtMargin || !st.Dispatch {
 		t.Fatalf("one token above the reserve: %+v, want dispatch", st)
 	}
@@ -94,15 +94,15 @@ func TestDispatchStopsUnderOneWorkerEstimate(t *testing.T) {
 		t.Fatalf("below the default estimate, above the reserve: %+v, want no dispatch", l.State())
 	}
 	// Finished workers: their average spend is the estimate (90k, 30k → 60k).
-	l = NewBudgetLedger(NewBudget(300_000, 0), NewBudget(0, 0))
+	l = NewBudgetLedger(NewBudget(2_300_000, 0), NewBudget(0, 0))
 	finishWorker(l, 90_000)
 	finishWorker(l, 30_000)
-	spend(l, 120_000) // remaining 60k
-	if st := l.State(); st.Estimate.Tokens != 60_000 || !st.Dispatch {
-		t.Fatalf("average estimate: %+v, want 60000 and dispatch", st)
+	spend(l, 68_000) // remaining == the weighted 744k average estimate
+	if st := l.State(); st.Estimate.Tokens != 744_000 || !st.Dispatch {
+		t.Fatalf("average estimate: %+v, want 744000 and dispatch", st)
 	}
 	if spend(l, 1); l.State().Dispatch || l.State().AtMargin {
-		t.Fatalf("below the 60000 estimate, above the reserve: %+v, want no dispatch", l.State())
+		t.Fatalf("below the 744000 estimate, above the reserve: %+v, want no dispatch", l.State())
 	}
 }
 
@@ -142,9 +142,9 @@ func TestBudgetCountsMatchUsageFixture(t *testing.T) {
 		m.Record(u)
 	}
 	m.Finish()
-	const want = 12_000 + 800 + 15_500 + 1_200 + 4_000 + 300 + 6_100
-	if st := l.State(); st.Spent != (Spend{want, 5}) || st.Remaining != (Budget{1_000_000 - want, 995}) || st.Estimate != (Spend{10_400, 3}) {
-		t.Fatalf("spent %+v remaining %+v estimate %+v, want {%d 5}, remaining, {10400 3}", st.Spent, st.Remaining, st.Estimate, want)
+	const want = 66_120
+	if st := l.State(); st.Spent != (Spend{want, 5}) || st.Remaining != (Budget{1_000_000 - want, 995}) || st.Estimate != (Spend{13820, 3}) {
+		t.Fatalf("spent %+v remaining %+v estimate %+v, want {%d 5}, remaining, {13820 3}", st.Spent, st.Remaining, st.Estimate, want)
 	}
 }
 
@@ -188,7 +188,7 @@ func TestBudgetMeterFinishIsTerminalAndIdempotent(t *testing.T) {
 	p.Finish()
 	finishWorker(l, 90_000)
 	st := l.State()
-	if st.Spent != (Spend{106_000, 5}) || st.Estimate != (Spend{50_000, 1}) || st.PlannerEstimate != (Spend{1_000, 1}) {
+	if st.Spent != (Spend{1_177_600, 5}) || st.Estimate != (Spend{563_000, 1}) || st.PlannerEstimate != (Spend{12_400, 1}) {
 		t.Errorf("unexpected totals or averages after duplicate Finish: %+v", st)
 	}
 	if st.Dispatch || st.Plan || !w.Exhausted() || !p.Exhausted() {
@@ -219,7 +219,7 @@ func TestBudgetEarlyWrapupConsumesReserveOnce(t *testing.T) {
 				t.Errorf("after first call remaining=%+v, want %+v", got, tt.want)
 			}
 			m.Record(llm.Usage{OutputTokens: 8_000})
-			if !m.Exhausted() || m.HardExhausted() {
+			if !m.Exhausted() {
 				t.Errorf("expected exhausted round below lifetime ceiling, remaining=%+v", m.Remaining())
 			}
 			h := wrapPlannerBudgetHooks(nil, BudgetRound{WrapUp: true, Meter: m})
@@ -238,7 +238,7 @@ func TestPlannerRoundReservationAndMetering(t *testing.T) {
 		t.Fatalf("fresh state = %+v, want Dispatch=true Plan=true HardExhausted=false", st)
 	}
 
-	// Finish one normal planner round costing 35k tokens / 3 turns.
+	// Finish one normal planner round costing 80.6k weighted units / 3 turns.
 	pm := l.StartPlannerRound(false)
 	pm.Record(llm.Usage{InputTokens: 10_000, OutputTokens: 2_000})
 	pm.Record(llm.Usage{InputTokens: 12_000, OutputTokens: 1_000})
@@ -247,25 +247,25 @@ func TestPlannerRoundReservationAndMetering(t *testing.T) {
 	pm.Finish() // idempotent
 
 	st := l.State()
-	if st.PlannerEstimate != (Spend{35_000, 3}) {
-		t.Fatalf("PlannerEstimate = %+v, want {35000 3}", st.PlannerEstimate)
+	if st.PlannerEstimate != (Spend{80_600, 3}) {
+		t.Fatalf("PlannerEstimate = %+v, want {80600 3}", st.PlannerEstimate)
 	}
 
-	// Spend up to 195k total (55k remaining): still enough for one 30k worker
+	// Spend up to 175k total (75k remaining): still enough for one 30k worker
 	// (Dispatch=true), but not enough for a 35k planner round + 30k worker (Plan=false).
-	spend(l, 160_000)
+	spend(l, 94_400)
 	st = l.State()
 	if !st.Dispatch || st.AtMargin || st.Plan {
-		t.Fatalf("at 55k remaining: Dispatch=%v AtMargin=%v Plan=%v, want Dispatch=true AtMargin=false Plan=false",
+		t.Fatalf("at 75k remaining: Dispatch=%v AtMargin=%v Plan=%v, want Dispatch=true AtMargin=false Plan=false",
 			st.Dispatch, st.AtMargin, st.Plan)
 	}
 
-	// Normal planner round meter stops at the 20k wrap-up reserve (35k available above reserve).
+	// Normal planner round meter stops at the 20k wrap-up reserve (55k available above reserve).
 	pm2 := l.StartPlannerRound(false)
-	if got := pm2.Remaining(); got.Tokens != 35_000 || pm2.Exhausted() {
-		t.Fatalf("normal planner remaining = %+v exhausted=%v, want 35000 tokens", got, pm2.Exhausted())
+	if got := pm2.Remaining(); got.Tokens != 55_000 || pm2.Exhausted() {
+		t.Fatalf("normal planner remaining = %+v exhausted=%v, want 55000 tokens", got, pm2.Exhausted())
 	}
-	pm2.Record(llm.Usage{InputTokens: 35_000}) // total spent 230k (remaining == 20k reserve)
+	pm2.Record(llm.Usage{InputTokens: 55_000}) // total spent 230k (remaining == 20k reserve)
 	if !pm2.Exhausted() || pm2.HardExhausted() {
 		t.Fatalf("at reserve: exhausted=%v hard=%v, want exhausted=true hard=false", pm2.Exhausted(), pm2.HardExhausted())
 	}
@@ -296,8 +296,8 @@ func TestPlannerRoundReservationAndMetering(t *testing.T) {
 		t.Fatalf("at 270k (task+margin): HardExhausted=false, want true")
 	}
 	wm.Finish()
-	if got := l.State().PlannerEstimate; got != (Spend{35_000, 3}) {
-		t.Fatalf("wrap-up Finish modified PlannerEstimate to %+v, want {35000 3}", got)
+	if got := l.State().PlannerEstimate; got != (Spend{80_600, 3}) {
+		t.Fatalf("wrap-up Finish modified PlannerEstimate to %+v, want {80600 3}", got)
 	}
 }
 

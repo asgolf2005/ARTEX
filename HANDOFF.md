@@ -457,3 +457,8 @@ Open: guard rule audit (one rule in DOCKER-USER). Packaging-in-gate scope questi
 - Cost model absent: llm_profiles prices were 0.000000 with priced_at NULL, the ceiling sums tokens/turns not cost, 16% of llm_usage rows carry no task_id. Every USD report computed $0.00. `0 ≠ NULL` — `filter (where price is null)` misses zeroed prices.
 - Retries are bounded (3/2/2, exponential); 48 errors in 3,847 calls. Not the leak.
 - llm_usage has no attempt column; retry cost is unobservable. Not the leak, so not yet worth a column.
+- Token governance and the stall detector were lost in the same tree reset. Current Budget{Tokens,Turns} is the older shape; the lost API had TaskBudget/TaskWrapupReserve.
+- Flat token counting is mispriced: output costs 12.4x input. Ceiling is now cost-weighted (input/cache at 1, output at 12.4).
+- The 207000 reserve belonged to the lost API; current reserve is max(5%, 20000), already close to the 36753 observed wrap-up.
+- max_tokens is unset (0); 92 calls exceeded 4096 in 7d (max 20429), so 4096 would truncate — lowering deferred.
+- Edit/MultiEdit already provide patch-style writes alongside Write; no new tool needed.
