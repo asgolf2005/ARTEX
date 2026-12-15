@@ -1,5 +1,6 @@
 # backend
-/data/
+/data/*
+!/data/go.mod
 *.db
 *.db-wal
 *.db-shm

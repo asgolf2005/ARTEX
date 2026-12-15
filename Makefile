@@ -2,6 +2,10 @@
 
 MODULE := $(shell go list -m)
 
+PG_PW = $(shell grep '^POSTGRES_PASSWORD=' .env 2>/dev/null | cut -d= -f2-)
+PG_IP = $(shell docker inspect artex-postgres-1 --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null)
+PGENV = ARTEX_PG_HOST=$(PG_IP) ARTEX_PG_PORT=5432 ARTEX_PG_USER=artex ARTEX_PG_PASSWORD='$(PG_PW)' ARTEX_PG_DBNAME=artex ARTEX_PG_SSLMODE=disable
+
 .PHONY: handoff-packages check-handoff-packages check-handoff-base check-dsn check-tests check bootstrap
 
 handoff-packages:
@@ -20,18 +24,16 @@ check-handoff-packages:
 	rm -f $$blk $$live
 
 check-dsn:
-	@if [ -z "$${ARTEX_PG_DSN:-}" ]; then \
-	  echo "ARTEX_PG_DSN is unset; export the derived DSN before make check"; exit 1; \
-	fi; \
-	ARTEX_PG_DSN="$$ARTEX_PG_DSN" go test ./agent/ ./db/ ./server/ -run TestPGDSNRequired -count=1
+	@test -n "$(PG_IP)" || { echo "cannot resolve postgres; is it up?"; exit 1; }
+	$(PGENV) go test ./agent/ ./db/ ./server/ -run TestPGDSNRequired -count=1
 
 check-tests: check-dsn
 	@start=$$(date +%s); \
-	 ARTEX_TEST_POOL=1 ARTEX_PG_DSN="$$ARTEX_PG_DSN" go test ./db/ -count=1 -timeout 900s -parallel 4; rc=$$?; \
+	 ARTEX_TEST_POOL=1 $(PGENV) go test ./db/ -count=1 -timeout 900s -parallel 4; rc=$$?; \
 	 end=$$(date +%s); elapsed=$$((end-start)); echo "db elapsed=$${elapsed}s"; \
 	 if [ $$rc -ne 0 ]; then exit $$rc; fi; \
 	 if [ $$elapsed -lt 60 ]; then echo "db suite finished in $${elapsed}s (<60s): a skip or cache hit cannot pass"; exit 1; fi; \
-	 ARTEX_TEST_POOL=1 ARTEX_PG_DSN="$$ARTEX_PG_DSN" go test ./agent/ ./server/ -count=1 -timeout 6000s -parallel 8
+	 ARTEX_TEST_POOL=1 $(PGENV) go test ./agent/ ./server/ -count=1 -timeout 6000s -parallel 8
 
 check-handoff-base:
 	@test -f HANDOFF.md || { echo "HANDOFF.md missing"; exit 1; }
